@@ -179,6 +179,14 @@ def load_vehicle_info():
 
 VENTANA_API=6   # días hacia atrás que se leen en vivo desde Drivin; lo anterior sale del respaldo
 
+# CV que NO se muestran en este dashboard (TELEVENTA ya se sigue en otro dashboard)
+CV_EXCLUIDOS=("TELEVENTA",)
+
+def cv_excluido(nombre):
+    """True si el CV está en la lista de excluidos (comparación sin mayúsculas/minúsculas)."""
+    n=str(nombre or "").upper()
+    return any(x in n for x in CV_EXCLUIDOS)
+
 def primer_dia_api():
     return NOW_CHILE.date()-timedelta(days=VENTANA_API)
 
@@ -209,6 +217,8 @@ def load_data(start_date,end_date):
             except: pass
         except Exception as e:
             st.error(f"Error API: {e}")
+    # Fuera los CV excluidos (TELEVENTA) antes de armar la tabla
+    records=[r for r in records if not cv_excluido(r.get("schema_name"))]
     if not records: return pd.DataFrame()
     rows=[]
     for r in records:

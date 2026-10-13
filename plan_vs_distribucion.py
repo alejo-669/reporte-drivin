@@ -89,7 +89,9 @@ def _marca(texto) -> dict:
 def cargar_fecha(fecha: str) -> pd.DataFrame:
     """Una fila por sala de los planes de una fecha (último plan de cada CEVE)."""
     planes = [e for e in _get("/scenarios", {"date": fecha})
-              if not str(e.get("description") or "").upper().startswith(EXCLUIR_DESC)]
+              if not str(e.get("description") or "").upper().startswith(EXCLUIR_DESC)
+              # TELEVENTA se sigue en otro dashboard
+              and "TELEVENTA" not in f'{e.get("schema_name") or ""} {e.get("description") or ""}'.upper()]
     ultimo = {}
     for e in sorted(planes, key=lambda x: str(x.get("created_at") or "")):
         ultimo[e.get("description")] = e                       # se queda con el más reciente

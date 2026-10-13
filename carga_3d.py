@@ -58,6 +58,8 @@ def cargar_paradas(fecha_iso: str) -> pd.DataFrame:
     resp.raise_for_status()
     filas = []
     for r in resp.json().get("response", []) or []:
+        if "TELEVENTA" in str(r.get("schema_name") or "").upper():
+            continue                                   # TELEVENTA se sigue en otro dashboard
         for o in r.get("orders", []) or []:
             filas.append({
                 "centro": r.get("schema_name"),
