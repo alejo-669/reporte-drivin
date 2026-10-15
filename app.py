@@ -9,7 +9,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 from streamlit_autorefresh import st_autorefresh
 import estado_dato   # ¿CxS con dato programado o distribuido? (botón 3 del bot DRIVIN)
@@ -391,12 +391,19 @@ with st.sidebar:
     DIAS_FUTURO=3   # permite ver programas ya aprobados en Drivin que aún no salen a ruta
     # Con respaldo configurado se puede ir hasta 1 año atrás; sin él, solo la ventana de la API
     min_fecha=today-timedelta(days=365 if historico_drivin.configurado() else 7)
+    # Páginas de operación diaria: se mira UN solo día del plan (selector de fecha simple,
+    # sin rango), así no se mezclan entregas de hoy con el plan de mañana.
+    PAGINAS_UN_DIA=("🏠 Inicio","🚗 Monitoreo Flota","📦 Status Entregas")
     if page=="📈 Tendencias":
         f_dates=st.date_input("📅 Rango de fechas",value=(today-timedelta(days=6),today),max_value=today,min_value=min_fecha)
+    elif page in PAGINAS_UN_DIA:
+        f_dates=st.date_input("📅 Fecha del plan",value=today,max_value=today+timedelta(days=DIAS_FUTURO),
+                              min_value=min_fecha,key="fecha_un_dia")
     else:
         f_dates=st.date_input("📅 Fecha",value=(today,today),max_value=today+timedelta(days=DIAS_FUTURO),min_value=min_fecha)
-    # Si el usuario marca un solo día (tupla de 1), se usa ese día y no "hoy"
-    if isinstance(f_dates,tuple) and len(f_dates)==2: start_d,end_d=f_dates
+    # Normaliza a (inicio, fin): fecha simple, rango completo o rango a medio marcar (1 día)
+    if isinstance(f_dates,date) and not isinstance(f_dates,tuple): start_d=end_d=f_dates
+    elif isinstance(f_dates,tuple) and len(f_dates)==2: start_d,end_d=f_dates
     elif isinstance(f_dates,tuple) and len(f_dates)==1: start_d=end_d=f_dates[0]
     else: start_d=end_d=today
     es_futuro=start_d>today   # plan aprobado que todavía no comienza
@@ -445,6 +452,11 @@ if page=="🚛 Carga 3D":
 
 # Load data
 df_all=load_data(start_d.strftime("%Y-%m-%d"),end_d.strftime("%Y-%m-%d"))
+# Resguardo: dejar solo las paradas cuyo planned_date cae en el día/rango elegido
+# (las filas sin fecha legible se conservan para no perder datos)
+if not df_all.empty and "planned_date" in df_all.columns:
+    _fp=pd.to_datetime(df_all["planned_date"],errors="coerce").dt.date
+    df_all=df_all[_fp.isna()|((_fp>=start_d)&(_fp<=end_d))]
 if df_all.empty:
     st.warning("⚠️ Sin datos. Verifica API Key en Settings → Secrets."); st.stop()
 
