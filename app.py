@@ -384,7 +384,7 @@ hr{border-color:#e2e8f0!important}
 # ── Sidebar ─────────────────────────────────────────────────
 with st.sidebar:
     st.markdown('<div class="sidebar-title">🚛 Drivin Dashboard<br>Bimbo Ideal</div>',unsafe_allow_html=True)
-    page=st.radio("📖 Navegación",["🏠 Inicio","🚗 Monitoreo Flota","📦 Status Entregas","🏆 Ranking Salas","📈 Tendencias","💰 CxS por Camión","📊 Rendimiento Operador","⚖️ Plan vs Distribución","🚛 Carga 3D"],label_visibility="collapsed")
+    page=st.radio("📖 Navegación",["🏠 Inicio","🚗 Monitoreo Flota","📦 Status Entregas","🏆 Ranking Salas","📈 Tendencias","💰 CxS por Camión","📊 Rendimiento Operador","⚖️ Plan vs Distribución","🚛 Carga 3D","🚦 Semáforo"],label_visibility="collapsed")
     st.divider()
     st.markdown("**🔍 Filtros**")
     today=NOW_CHILE.date()
@@ -448,6 +448,23 @@ if page=="🚛 Carga 3D":
     carga_3d.render()
     st.divider()
     st.caption("Dashboard Drivin · Carga 3D por camión (MC1 + WMS + Drivin)")
+    st.stop()
+
+# ── Semáforo: pestaña independiente (tiene su propio selector de fecha) ──
+# Plan de mañana en Drivin + semáforo que arma el PC del reporte de rechazo
+# (POM de MC1 + B2B de la cadena), leído del repo privado de respaldo.
+if page=="🚦 Semáforo":
+    with st.sidebar:
+        st.divider()
+        st.markdown("""<div class="credito-autor">
+        Creado y desarrollado por<br><b>Alejandro Salazar Crisóstomo</b><br>
+        <span>Torre de Control Chile</span>
+        </div>""",unsafe_allow_html=True)
+        st.caption(f"Actualizado: {NOW_CHILE.strftime('%d/%m/%Y %H:%M')}")
+    import semaforo_tab
+    semaforo_tab.render()
+    st.divider()
+    st.caption("Dashboard Drivin · Semáforo de entrega (MC1 + B2B + Drivin)")
     st.stop()
 
 # Load data
