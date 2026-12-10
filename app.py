@@ -215,6 +215,12 @@ def load_data(start_date,end_date):
             records.extend(vivos)
             try: init_db(); save_espera_snapshot(vivos)
             except: pass
+            # Todas las pasadas por sala al repo privado (visitas_github.py):
+            # las lee el reporte de rechazo. Sin VISITAS_TOKEN no hace nada.
+            try:
+                import visitas_github
+                visitas_github.registrar(vivos)
+            except Exception: pass
         except Exception as e:
             st.error(f"Error API: {e}")
     # Fuera los CV excluidos (TELEVENTA) antes de armar la tabla
