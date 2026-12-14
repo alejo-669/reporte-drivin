@@ -7,6 +7,7 @@ sala × producto de la POM tiene alta probabilidad de rechazo, por qué, qué
 hacer y quién lo acciona.
 
 Piloto: Lo Espejo (entregas de mañana y pasado mañana) y Grandes Clientes (de mañana).
+Solo salas de piso (14-12-2026): las que van en Drivin.
 Orden de gestión: CV → cadena → sala.
   Customer service  sobre stock, error en OC, sin entrega agendada
   Logística         producto desfasado (cargar el lote con más vida útil)
@@ -63,7 +64,7 @@ VISTA = {
 
 
 # ── 1. Datos ───────────────────────────────────────────────────
-@st.cache_data(ttl=900, show_spinner=False)
+@st.cache_data(ttl=300, show_spinner=False)          # 5 min: la alerta se rearma en el día
 def _leer(ruta: str):
     """Un archivo de prediccion/ del repo privado. None si no existe."""
     if not historico_drivin.configurado():
@@ -190,15 +191,20 @@ def render():
     st.markdown(f"<h2 style='color:{BIMBO_BLUE};margin-bottom:0'>🚦 Alerta de rechazo · "
                 "antes de cargar</h2>", unsafe_allow_html=True)
     st.caption("Qué sala y producto de la POM tiene alta probabilidad de rechazo, qué hacer y "
-               "quién lo acciona. Piloto: Grandes Clientes (entrega de mañana) y Lo Espejo "
-               "(mañana y pasado mañana). Se arma cada mañana y se repite a las 13:20.")
+               "quién lo acciona. Solo salas de piso. Piloto: Grandes Clientes (entrega de mañana) y "
+               "Lo Espejo (mañana y pasado mañana). Se arma cada mañana y se repite a las 13:20.")
 
     if not historico_drivin.configurado():
         st.warning("Faltan los secrets HISTORICO_REPO y HISTORICO_TOKEN.")
         return
 
     # --- Filtros: fecha → CV → cadena → sala -----------------------------------
-    f1, f2, f3, f4 = st.columns([1, 1, 1.3, 1.7])
+    f1, f2, f3, f4, f5 = st.columns([1, 1, 1.3, 1.7, 0.6])
+    with f5:
+        st.write("")
+        if st.button("🔄 Actualizar", key="al_refrescar", help="Vuelve a leer la alerta más nueva"):
+            _leer.clear()
+            camiones.clear()
     with f1:
         fecha = st.date_input("📅 Fecha de entrega", value=hoy + timedelta(days=1),
                               min_value=hoy - timedelta(days=30), max_value=hoy + timedelta(days=3),
