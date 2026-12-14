@@ -30,6 +30,7 @@ import gzip
 import io
 import json
 import os
+import re
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -60,9 +61,42 @@ VISTA = {
     "prioridad": "Prioridad", "cv": "CV", "cadena": "Cadena", "sala": "Sala",
     "camion": "Camión", "producto": "Producto", "programado_bj": "Programado (bandejas)",
     "por_que": "Por qué", "accion": "Qué hacer", "sugerido_bj": "Cargar (bandejas)",
-    "historial": "Sus 3 últimas entregas", "estado": "Qué pasó",
-    "rechazado_bj": "Rechazado (bandejas)",
+    # (14-12) las 3 últimas entregas en 3 columnas cortas, de la más antigua a la última
+    "ent_1": "Antepenúltima", "ent_2": "Penúltima", "ent_3": "Última",
+    "estado": "Qué pasó", "rechazado_bj": "Rechazado (bandejas)",
 }
+
+
+def _corta(item: str) -> str:
+    """'24/11: rechazó 3 de 3 bandejas ❌ sobre stock' → '24/11 ❌ 3 de 3'
+       '27/11: 1 bandeja ✅'                          → '27/11 ✅ 1'
+       '08/12: 13 bandejas ⚠️ local cerrado'          → '08/12 ⚠️ 13 local cerrado'
+    El motivo del ❌ ya está en "Por qué". Si no calza, se deja tal cual."""
+    item = item.strip()
+    m = re.match(r"(\d\d/\d\d):?\s*(.*)", item)
+    if not m:
+        return item
+    dia, resto = m.groups()
+    r = re.match(r"rechazó ([\d.,]+) de ([\d.,]+) (?:bandejas?|u)\b.*❌", resto)
+    if r:
+        return f"{dia} ❌ {r.group(1)} de {r.group(2)}"
+    r = re.match(r"([\d.,]+) (?:bandejas?|u)\b.*✅", resto)
+    if r:
+        return f"{dia} ✅ {r.group(1)}"
+    r = re.match(r"([\d.,]+) (?:bandejas?|u)\b\s*⚠️\s*(?:rechazo por )*(.*)", resto)
+    if r:
+        return f"{dia} ⚠️ {r.group(1)} {r.group(2)}".strip()
+    return f"{dia} {resto}"
+
+
+def separar_entregas(d: pd.DataFrame) -> pd.DataFrame:
+    """historial → ent_1, ent_2, ent_3 (la última siempre a la derecha)."""
+    def tres(h):
+        partes = [_corta(x) for x in str(h or "").split(" · ") if x.strip()][-3:]
+        return [""] * (3 - len(partes)) + partes
+    v = d["historial"].map(tres) if "historial" in d else pd.Series([[""] * 3] * len(d))
+    d[["ent_1", "ent_2", "ent_3"]] = pd.DataFrame(v.tolist(), index=d.index)
+    return d
 
 
 # ── 1. Datos ───────────────────────────────────────────────────
@@ -160,7 +194,9 @@ def _tabla(x: pd.DataFrame, con_resultado: bool, clave: str):
             "Cargar (bandejas)": st.column_config.NumberColumn(format="%g"),
             "Rechazado (bandejas)": st.column_config.NumberColumn(format="%g"),
             "Por qué": st.column_config.TextColumn(width="large"),
-            "Sus 3 últimas entregas": st.column_config.TextColumn(width="large"),
+            "Antepenúltima": st.column_config.TextColumn(width="small"),
+            "Penúltima": st.column_config.TextColumn(width="small"),
+            "Última": st.column_config.TextColumn(width="small"),
         })
 
 
@@ -226,6 +262,7 @@ def render():
                  ("rechazado_bj", "rechazado_u")):
         if u in d.columns and b not in d.columns:
             d[b] = d[u]
+    d = separar_entregas(d)
     d["cod_cv"] = d["cod_cv"].astype(str)
     d["ruta"] = d["ruta"].astype(str)
     cam = camiones(fecha.isoformat())
@@ -269,8 +306,9 @@ def render():
     st.caption(f"Alerta armada {gen} con la POM de MC1. Ordenado por CV → cadena → sala. "
                "Camión: sale del plan de Drivin cuando está cargado (solo salas de piso). "
                "Cantidades en bandejas (bultos). Cargar = lo que la sala se quedó en su última "
-               "entrega. Sus 3 últimas entregas: ✅ sin rechazo · ❌ rechazó · "
-               "⚠️ rechazo por otro motivo.")
+               "entrega. Últimas 3 entregas: fecha, ✅ recibió todo · ❌ rechazó X de Y · "
+               "⚠️ rechazo por otro motivo. Van todas las 🔴 Alta y las 20 🟠 Media de más $ "
+               "por CV.")
 
     # --- Bloques por dueño ------------------------------------------------------
     cs, lg = x[x["dueno"] == CS], x[x["dueno"] == LOG]
