@@ -54,12 +54,14 @@ CV_DRIVIN = {
 }
 
 # Columnas que se ven (nombre en el json → título)
-# Orden de lectura (14-12): producto → por qué → qué hacer → cuánto → su historia
+# Orden de lectura (14-12): producto → por qué → qué hacer → cuánto → su historia.
+# Cantidades en bandejas (bultos = bandejas; Cupo de la POM de MC1).
 VISTA = {
     "prioridad": "Prioridad", "cv": "CV", "cadena": "Cadena", "sala": "Sala",
-    "camion": "Camión", "producto": "Producto", "programado_u": "Programado (u)",
-    "por_que": "Por qué", "accion": "Qué hacer", "sugerido_u": "Cargar (u)",
-    "historial": "Sus 3 últimas entregas", "estado": "Qué pasó", "rechazado_u": "Rechazado (u)",
+    "camion": "Camión", "producto": "Producto", "programado_bj": "Programado (bandejas)",
+    "por_que": "Por qué", "accion": "Qué hacer", "sugerido_bj": "Cargar (bandejas)",
+    "historial": "Sus 3 últimas entregas", "estado": "Qué pasó",
+    "rechazado_bj": "Rechazado (bandejas)",
 }
 
 
@@ -148,15 +150,15 @@ def excel(df: pd.DataFrame) -> bytes:
 # ── 2. Vista ───────────────────────────────────────────────────
 def _tabla(x: pd.DataFrame, con_resultado: bool, clave: str):
     cols = [c for c in VISTA if c in x.columns
-            and (con_resultado or c not in ("estado", "rechazado_u"))]
+            and (con_resultado or c not in ("estado", "rechazado_bj"))]
     v = x[cols].rename(columns=VISTA)
     st.dataframe(
         v, width="stretch", hide_index=True, height=min(38 * (len(v) + 1) + 4, 520),
         key=clave,
         column_config={
-            "Programado (u)": st.column_config.NumberColumn(format="%d"),
-            "Cargar (u)": st.column_config.NumberColumn(format="%d"),
-            "Rechazado (u)": st.column_config.NumberColumn(format="%d"),
+            "Programado (bandejas)": st.column_config.NumberColumn(format="%g"),
+            "Cargar (bandejas)": st.column_config.NumberColumn(format="%g"),
+            "Rechazado (bandejas)": st.column_config.NumberColumn(format="%g"),
             "Por qué": st.column_config.TextColumn(width="large"),
             "Sus 3 últimas entregas": st.column_config.TextColumn(width="large"),
         })
@@ -219,6 +221,11 @@ def render():
                 "y Lo Espejo dos días antes y el día antes, en la corrida de la mañana.")
         _seguimiento()
         return
+    # Alertas armadas antes del paso a bandejas (14-12): se muestran en unidades
+    for b, u in (("programado_bj", "programado_u"), ("sugerido_bj", "sugerido_u"),
+                 ("rechazado_bj", "rechazado_u")):
+        if u in d.columns and b not in d.columns:
+            d[b] = d[u]
     d["cod_cv"] = d["cod_cv"].astype(str)
     d["ruta"] = d["ruta"].astype(str)
     cam = camiones(fecha.isoformat())
@@ -261,7 +268,8 @@ def render():
     gen = str(x["alertado"].dropna().max() if "alertado" in x else "")
     st.caption(f"Alerta armada {gen} con la POM de MC1. Ordenado por CV → cadena → sala. "
                "Camión: sale del plan de Drivin cuando está cargado (solo salas de piso). "
-               "Sus 3 últimas entregas: unidades que llegaron · ✅ sin rechazo · ❌ rechazó · "
+               "Cantidades en bandejas (bultos). Cargar = lo que la sala se quedó en su última "
+               "entrega. Sus 3 últimas entregas: ✅ sin rechazo · ❌ rechazó · "
                "⚠️ rechazo por otro motivo.")
 
     # --- Bloques por dueño ------------------------------------------------------
@@ -269,7 +277,7 @@ def render():
     st.markdown(f"#### 🧑‍💼 Customer service · {len(cs)} alertas")
     st.caption("Sobre stock, error en OC o sin entrega agendada. 🔴 Alta: acción directa (no cargar "
                "o cargar solo lo que la sala acepta). 🟠 Media: confirmar con el supervisor; "
-               "'Cargar (u)' es lo que la sala ha aceptado en sus últimas entregas.")
+               "'Cargar' es lo que la sala se quedó en su última entrega.")
     if len(cs):
         _tabla(cs, medido, "al_cs")
     st.markdown(f"#### 🚚 Logística · {len(lg)} alertas")
@@ -278,10 +286,11 @@ def render():
         _tabla(lg, medido, "al_log")
 
     cols = ["fecha_entrega", "cv", "cadena", "subcadena", "sala", "cliente", "ruta", "camion",
-            "supervisor", "modelo", "dueno", "prioridad", "cod", "producto", "oc", "programado_u",
-            "por_que", "accion", "sugerido_u", "historial", "probabilidad", "riesgo_pesos",
-            "valor_programado", "estado", "entregado_u", "rechazado_u", "rechazado_pesos",
-            "motivo_mc1"]
+            "supervisor", "modelo", "dueno", "prioridad", "cod", "producto", "oc",
+            "u_por_bandeja", "programado_bj", "por_que", "accion", "sugerido_bj", "historial",
+            "probabilidad", "riesgo_pesos", "valor_programado", "estado", "entregado_bj",
+            "rechazado_bj", "rechazado_pesos", "motivo_mc1", "programado_u", "sugerido_u",
+            "entregado_u", "rechazado_u"]
     st.download_button("⬇️ Descargar en Excel", excel(x[[c for c in cols if c in x.columns]]),
                        file_name=f"alerta_rechazo_{fecha:%Y-%m-%d}.xlsx", key="al_xls",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
