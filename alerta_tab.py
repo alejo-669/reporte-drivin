@@ -203,8 +203,8 @@ def render():
     with f5:
         st.write("")
         if st.button("🔄 Actualizar", key="al_refrescar", help="Vuelve a leer la alerta más nueva"):
-            _leer.clear()
-            camiones.clear()
+            for f in (_leer, camiones):          # borra solo lo leído por esta pestaña
+                getattr(f, "clear", lambda: None)()
     with f1:
         fecha = st.date_input("📅 Fecha de entrega", value=hoy + timedelta(days=1),
                               min_value=hoy - timedelta(days=30), max_value=hoy + timedelta(days=3),
