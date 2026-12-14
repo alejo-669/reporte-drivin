@@ -390,7 +390,7 @@ hr{border-color:#e2e8f0!important}
 # ── Sidebar ─────────────────────────────────────────────────
 with st.sidebar:
     st.markdown('<div class="sidebar-title">🚛 Drivin Dashboard<br>Bimbo Ideal</div>',unsafe_allow_html=True)
-    page=st.radio("📖 Navegación",["🏠 Inicio","🚗 Monitoreo Flota","📦 Status Entregas","🏆 Ranking Salas","📈 Tendencias","💰 CxS por Camión","📊 Rendimiento Operador","⚖️ Plan vs Distribución","🚛 Carga 3D","🚦 Semáforo"],label_visibility="collapsed")
+    page=st.radio("📖 Navegación",["🏠 Inicio","🚗 Monitoreo Flota","📦 Status Entregas","🏆 Ranking Salas","📈 Tendencias","💰 CxS por Camión","📊 Rendimiento Operador","⚖️ Plan vs Distribución","🚛 Carga 3D","🚦 Alerta rechazo"],label_visibility="collapsed")
     st.divider()
     st.markdown("**🔍 Filtros**")
     today=NOW_CHILE.date()
@@ -456,10 +456,11 @@ if page=="🚛 Carga 3D":
     st.caption("Dashboard Drivin · Carga 3D por camión (MC1 + WMS + Drivin)")
     st.stop()
 
-# ── Semáforo: pestaña independiente (tiene su propio selector de fecha) ──
-# Plan de mañana en Drivin + semáforo que arma el PC del reporte de rechazo
-# (POM de MC1 + B2B de la cadena), leído del repo privado de respaldo.
-if page=="🚦 Semáforo":
+# ── Alerta rechazo: pestaña independiente (tiene su propio selector de fecha) ──
+# (14-12-2026) Reemplaza al Semáforo. Alerta pre-despacho que arma cada mañana
+# el PC del reporte de rechazo (prediccion_rechazo.py: modelo con la POM de MC1
+# y el historial de rechazo), leída del repo privado de respaldo.
+if page=="🚦 Alerta rechazo":
     with st.sidebar:
         st.divider()
         st.markdown("""<div class="credito-autor">
@@ -467,10 +468,10 @@ if page=="🚦 Semáforo":
         <span>Torre de Control Chile</span>
         </div>""",unsafe_allow_html=True)
         st.caption(f"Actualizado: {NOW_CHILE.strftime('%d/%m/%Y %H:%M')}")
-    import semaforo_tab
-    semaforo_tab.render()
+    import alerta_tab
+    alerta_tab.render()
     st.divider()
-    st.caption("Dashboard Drivin · Semáforo de entrega (MC1 + B2B + Drivin)")
+    st.caption("Dashboard Drivin · Alerta de rechazo antes de cargar (MC1 + modelo + Drivin)")
     st.stop()
 
 # Load data
