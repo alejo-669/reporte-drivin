@@ -6,7 +6,7 @@ arma cada mañana el PC del reporte de rechazo (prediccion_rechazo.py): qué
 sala × producto de la POM tiene alta probabilidad de rechazo, por qué, qué
 hacer y quién lo acciona.
 
-Piloto: Lo Espejo (entrega de pasado mañana) y Grandes Clientes (de mañana).
+Piloto: Lo Espejo (entregas de mañana y pasado mañana) y Grandes Clientes (de mañana).
 Orden de gestión: CV → cadena → sala.
   Customer service  sobre stock, error en OC, sin entrega agendada
   Logística         producto desfasado (cargar el lote con más vida útil)
@@ -53,11 +53,12 @@ CV_DRIVIN = {
 }
 
 # Columnas que se ven (nombre en el json → título)
+# Orden de lectura (14-12): producto → por qué → qué hacer → cuánto → su historia
 VISTA = {
     "prioridad": "Prioridad", "cv": "CV", "cadena": "Cadena", "sala": "Sala",
     "camion": "Camión", "producto": "Producto", "programado_u": "Programado (u)",
-    "accion": "Qué hacer", "sugerido_u": "Cargar (u)", "por_que": "Por qué",
-    "historial": "Últimas entregas", "estado": "Qué pasó", "rechazado_u": "Rechazado (u)",
+    "por_que": "Por qué", "accion": "Qué hacer", "sugerido_u": "Cargar (u)",
+    "historial": "Sus 3 últimas entregas", "estado": "Qué pasó", "rechazado_u": "Rechazado (u)",
 }
 
 
@@ -156,7 +157,7 @@ def _tabla(x: pd.DataFrame, con_resultado: bool, clave: str):
             "Cargar (u)": st.column_config.NumberColumn(format="%d"),
             "Rechazado (u)": st.column_config.NumberColumn(format="%d"),
             "Por qué": st.column_config.TextColumn(width="large"),
-            "Últimas entregas": st.column_config.TextColumn(width="large"),
+            "Sus 3 últimas entregas": st.column_config.TextColumn(width="large"),
         })
 
 
@@ -190,7 +191,7 @@ def render():
                 "antes de cargar</h2>", unsafe_allow_html=True)
     st.caption("Qué sala y producto de la POM tiene alta probabilidad de rechazo, qué hacer y "
                "quién lo acciona. Piloto: Grandes Clientes (entrega de mañana) y Lo Espejo "
-               "(entrega de pasado mañana). Se arma cada mañana y se repite a las 13:20.")
+               "(mañana y pasado mañana). Se arma cada mañana y se repite a las 13:20.")
 
     if not historico_drivin.configurado():
         st.warning("Faltan los secrets HISTORICO_REPO y HISTORICO_TOKEN.")
@@ -209,7 +210,7 @@ def render():
         return
     if d.empty:
         st.info(f"No hay alerta para el {fecha:%d/%m}. Grandes Clientes se alerta el día antes "
-                "y Lo Espejo dos días antes, en la corrida de la mañana.")
+                "y Lo Espejo dos días antes y el día antes, en la corrida de la mañana.")
         _seguimiento()
         return
     d["cod_cv"] = d["cod_cv"].astype(str)
@@ -252,7 +253,10 @@ def render():
         k[3].metric("Para logística", _n((x["dueno"] == LOG).sum()))
         k[3].caption("Producto desfasado")
     gen = str(x["alertado"].dropna().max() if "alertado" in x else "")
-    st.caption(f"Alerta armada {gen} con la POM de MC1. Ordenado por CV → cadena → sala.")
+    st.caption(f"Alerta armada {gen} con la POM de MC1. Ordenado por CV → cadena → sala. "
+               "Camión: sale del plan de Drivin cuando está cargado (solo salas de piso). "
+               "Sus 3 últimas entregas: unidades que llegaron · ✅ sin rechazo · ❌ rechazó · "
+               "⚠️ rechazo por otro motivo.")
 
     # --- Bloques por dueño ------------------------------------------------------
     cs, lg = x[x["dueno"] == CS], x[x["dueno"] == LOG]
@@ -269,7 +273,7 @@ def render():
 
     cols = ["fecha_entrega", "cv", "cadena", "subcadena", "sala", "cliente", "ruta", "camion",
             "supervisor", "modelo", "dueno", "prioridad", "cod", "producto", "oc", "programado_u",
-            "accion", "sugerido_u", "por_que", "historial", "probabilidad", "riesgo_pesos",
+            "por_que", "accion", "sugerido_u", "historial", "probabilidad", "riesgo_pesos",
             "valor_programado", "estado", "entregado_u", "rechazado_u", "rechazado_pesos",
             "motivo_mc1"]
     st.download_button("⬇️ Descargar en Excel", excel(x[[c for c in cols if c in x.columns]]),
