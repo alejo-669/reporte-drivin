@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from streamlit_autorefresh import st_autorefresh
 import estado_dato   # ¿CxS con dato programado o distribuido? (botón 3 del bot DRIVIN)
 import historico_drivin   # días anteriores a la ventana de la API (respaldo diario en GitHub)
+import espera_apertura   # primera sala: la espera cuenta desde la apertura (08:00)
 
 # ── Config ──────────────────────────────────────────────────
 TZ_CHILE = ZoneInfo("America/Santiago")
@@ -146,12 +147,17 @@ def get_tst_variaciones(vehicle_codes,planned_date):
     except: pass
     conn.close(); return result
 
-def get_espera_historica(dates):
-    conn=sqlite3.connect(DB_PATH); result={}
+def get_espera_historica(dates,descuentos=None):
+    """Total, máximo y pasadas por sala y fecha.
+    descuentos: {(sala, fecha, llegada): min} antes de la apertura en la primera sala
+    (espera_apertura.py); se restan pasada por pasada, con piso 0."""
+    conn=sqlite3.connect(DB_PATH); result={}; descuentos=descuentos or {}
     try:
         ph=",".join(["?"]*len(dates))
-        for row in conn.execute(f"SELECT address_code,planned_date,SUM(tracked_service_time),MAX(tracked_service_time),COUNT(*) FROM espera_visitas WHERE planned_date IN({ph}) GROUP BY address_code,planned_date",dates).fetchall():
-            result[(row[0],row[1])]={"total":row[2],"max":row[3],"visitas":row[4]}
+        for ac,pd_,ta,tst in conn.execute(f"SELECT address_code,planned_date,tracked_arrival,tracked_service_time FROM espera_visitas WHERE planned_date IN({ph})",dates).fetchall():
+            t=max((tst or 0)-descuentos.get((ac,pd_,ta),0),0)
+            r=result.setdefault((ac,pd_),{"total":0,"max":0,"visitas":0})
+            r["total"]+=t; r["max"]=max(r["max"],t); r["visitas"]+=1
     except: pass
     conn.close(); return result
 
@@ -266,10 +272,20 @@ def load_data(start_date,end_date):
         df.drop(columns=["_a","_l"],inplace=True)
     else: df["espera_calculada"]=None
     df["espera_real"]=df[["tracked_service_time","espera_calculada"]].max(axis=1)
+    # Primera sala del camión: la espera cuenta desde las 08:00 (apertura de recepción).
+    # El resto de las salas sigue igual. Ver espera_apertura.py
+    _ll=espera_apertura.llegada_chile(df)
+    df["es_primera_sala"]=espera_apertura.marcar_primera_sala(df,_ll)
+    _antes=espera_apertura.minutos_antes_apertura(_ll,df["es_primera_sala"])
+    df["espera_pre_apertura"]=pd.concat([_antes,df["espera_real"].fillna(0)],axis=1).min(axis=1).round(0)
+    df["espera_bruta"]=df["espera_real"]   # lo medido por GPS, sin descuento
+    df["espera_real"]=espera_apertura.descontar(df["espera_real"],_antes)
+    df["tst_imputable"]=espera_apertura.descontar(df["tracked_service_time"],_antes)   # para la alerta en vivo
+    _desc=espera_apertura.descuentos_por_visita(df,_antes)
     try:
         dates=df["planned_date"].dropna().unique().tolist()
         if dates:
-            h=get_espera_historica(dates)
+            h=get_espera_historica(dates,_desc)
             df["_ht"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("total"),axis=1)
             df["_hm"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("max"),axis=1)
             df["visitas_gps"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("visitas"),axis=1)
@@ -283,6 +299,10 @@ def load_data(start_date,end_date):
         df["espera_max_sala"]=df.groupby(["address_code","planned_date"])["espera_max_sala"].transform("max")
         df["espera_total_sala"]=df.groupby(["address_code","planned_date"])["espera_total_sala"].transform("max")
         df["visitas_gps"]=df.groupby(["address_code","planned_date"])["visitas_gps"].transform("max")
+        # Minutos antes de apertura por sala y fecha (suma de las pasadas, sin repetir por pedido)
+        _v=df[df["espera_pre_apertura"]>0].drop_duplicates(["vehicle_code","address_code","planned_date","tracked_arrival"])
+        _s=_v.groupby(["address_code","planned_date"])["espera_pre_apertura"].sum()
+        df["pre_apertura_sala"]=[_s.get((a,f),0) for a,f in zip(df["address_code"],df["planned_date"])]
     return df
 
 # ── Ubicacion functions ─────────────────────────────────────
@@ -586,11 +606,12 @@ if page=="🏠 Inicio":
         st.markdown(f'<div class="alerta-yellow">⚠️ {sin_iniciar} ruta(s) sin iniciar de {len(vehiculos_u)} vehículos</div>',unsafe_allow_html=True)
 
     # Alerta: camiones con más de 90 min en sala
-    en_sala_larga=df[(df["tracked_service_time"].notna())&(df["tracked_service_time"]>ALERTA_MIN_SALA)&(~df["status"].isin(["approved","rejected","partial"]))].drop_duplicates(["vehicle_code","address_code"])
+    # (en la primera sala cuenta desde las 08:00, ver espera_apertura.py)
+    en_sala_larga=df[(df["tst_imputable"].notna())&(df["tst_imputable"]>ALERTA_MIN_SALA)&(~df["status"].isin(["approved","rejected","partial"]))].drop_duplicates(["vehicle_code","address_code"])
     if not en_sala_larga.empty:
         st.markdown(f'<div class="alerta-box">⏱️ {len(en_sala_larga)} camión(es) con más de {ALERTA_MIN_SALA} min en sala:</div>',unsafe_allow_html=True)
         for _,r in en_sala_larga.iterrows():
-            st.markdown(f"&nbsp;&nbsp;&nbsp;🚛 **{r['vehicle_code']}** → Sala {r['address_code']} ({r['address_name'][:25]}) — **{int(r['tracked_service_time'])} min**")
+            st.markdown(f"&nbsp;&nbsp;&nbsp;🚛 **{r['vehicle_code']}** → Sala {r['address_code']} ({r['address_name'][:25]}) — **{int(r['tst_imputable'])} min**")
 
     # Alerta: salas con rechazos
     rech_df=df[df["status"]=="rejected"]
@@ -666,10 +687,11 @@ elif page=="📦 Status Entregas":
     c2.metric("🚚 OTD",f"{otd_e}%")
     c3.metric("📦 Bultos",f"{int(df_e['units_1'].sum()):,}")
     c4.metric("💰 Venta transportada",f"${int(df_e['units_2'].sum()):,}")
-    ds=df_e[["address_code","address_name","schema_name","vehicle_code","driver_name","employer_name","address_postal_code","ubicacion","tipo_viaje","units_1","units_2","dato_dist","status_display","reason","otif","near_pod","tracked_service_time","espera_total_sala","visitas_gps"]].copy()
+    ds=df_e[["address_code","address_name","schema_name","vehicle_code","driver_name","employer_name","address_postal_code","ubicacion","tipo_viaje","units_1","units_2","dato_dist","status_display","reason","otif","near_pod","tst_imputable","espera_total_sala","espera_pre_apertura","visitas_gps"]].copy()
     ds["dato_dist"]=ds["dato_dist"].map(lambda x:"Distribuido" if x else "Validado")
-    ds.columns=["Código","Sala","CV","Vehículo","Conductor","Operador","Supervisor","Ubicación","Viaje","Bultos","Venta Transportada","Dato","Status","Motivo","OTIF","Near POD","Espera Última","Espera Total","Pasadas"]
+    ds.columns=["Código","Sala","CV","Vehículo","Conductor","Operador","Supervisor","Ubicación","Viaje","Bultos","Venta Transportada","Dato","Status","Motivo","OTIF","Near POD","Espera Última","Espera Total","Antes 08:00","Pasadas"]
     for c in ["Espera Última","Espera Total"]: ds[c]=ds[c].apply(lambda x:int(x) if pd.notna(x) and str(x) not in("-","") else "-")
+    ds["Antes 08:00"]=ds["Antes 08:00"].apply(lambda x:int(x) if pd.notna(x) and x>0 else "-")   # solo primera sala
     ds["Pasadas"]=ds["Pasadas"].apply(lambda x:int(x) if pd.notna(x) and str(x) not in("-","") else 1)
     ds["Venta Transportada"]=ds["Venta Transportada"].apply(lambda x:f"${x:,}" if x>0 else "-")
     ds=ds.fillna("-")
@@ -693,12 +715,12 @@ elif page=="📦 Status Entregas":
 # ════════════════════════════════════════════════════════════
 elif page=="🏆 Ranking Salas":
     st.markdown(f'<h2 style="color:{BIMBO_BLUE}">🏆 Ranking Salas — Tiempo de Espera GPS</h2>',unsafe_allow_html=True)
-    st.caption("Detalle por sala y fecha · Ordenado de mayor a menor espera")
+    st.caption("Detalle por sala y fecha · Ordenado de mayor a menor espera · En la primera sala del camión la espera cuenta desde las 08:00 (apertura de recepción)")
     dt=df[df["espera_total_sala"].notna()&(df["espera_total_sala"]>0)].copy()
     if dt.empty: st.info("Sin datos de espera GPS.")
     else:
         # Una fila por sala + fecha + CV
-        dd=dt.drop_duplicates(["address_code","planned_date","schema_name"])[["address_code","address_name","schema_name","planned_date","espera_max_sala","espera_total_sala","visitas_gps"]].copy()
+        dd=dt.drop_duplicates(["address_code","planned_date","schema_name"])[["address_code","address_name","schema_name","planned_date","espera_max_sala","espera_total_sala","visitas_gps","pre_apertura_sala"]].copy()
         dd["espera_total_sala"]=dd["espera_total_sala"].astype(int)
         dd["espera_max_sala"]=dd["espera_max_sala"].astype(int)
         dd["visitas_gps"]=dd["visitas_gps"].astype(int)
@@ -710,8 +732,9 @@ elif page=="🏆 Ranking Salas":
         fig.update_layout(**PLOTLY_BASE,height=480,showlegend=False,yaxis=dict(autorange="reversed")); fig.update_traces(textposition="outside"); fig.update_coloraxes(showscale=False)
         st.plotly_chart(fig,use_container_width=True)
         # Tabla completa
-        ss=dd[["address_code","address_name","schema_name","planned_date","espera_total_sala","espera_max_sala","visitas_gps"]].copy()
-        ss.columns=["Código","Sala","CV","Fecha","Espera Total (min)","Espera Mayor (min)","Pasadas GPS"]
+        ss=dd[["address_code","address_name","schema_name","planned_date","espera_total_sala","espera_max_sala","visitas_gps","pre_apertura_sala"]].copy()
+        ss["pre_apertura_sala"]=ss["pre_apertura_sala"].astype(int)
+        ss.columns=["Código","Sala","CV","Fecha","Espera Total (min)","Espera Mayor (min)","Pasadas GPS","Antes 08:00 (min)"]
         st.dataframe(ss,use_container_width=True,hide_index=True,height=500)
 
 # ════════════════════════════════════════════════════════════
