@@ -12,10 +12,17 @@ Orden de gestión: CV → cadena → sala.
   Customer service  sobre stock, error en OC, sin entrega agendada
   Logística         producto desfasado (cargar el lote con más vida útil)
 
+El MISMO archivo vive en las dos apps (14-12-2026):
+  reporte-drivin (Streamlit Cloud)  render()                 lee del repo privado
+  reporte de rechazo (PC de Jano)   render(carpeta=...)      lee los parquet locales
+Así cada mejora se hace una vez y se ve igual en los dos lados.
+
 Lee del repo privado (secrets HISTORICO_REPO y HISTORICO_TOKEN):
   prediccion/alertas/AAAA-MM-DD.json.gz     alertas de ese día de entrega
   prediccion/resultado/AAAA-MM-DD.json.gz   qué pasó (cuando el día ya se entregó)
   prediccion/seguimiento.json.gz            cómo va acertando el modelo, por CV y día
+En el PC (carpeta = datos/plata/prediccion): alertas_<f>.parquet, resultado_<f>.parquet
+y seguimiento.csv, recién escritos por prediccion_rechazo.py.
 Del plan de Drivin solo se toma el camión de cada sala (CV + ruta).
 
 Integración en app.py (igual que Carga 3D):
@@ -38,9 +45,15 @@ import pandas as pd
 import requests
 import streamlit as st
 
-import historico_drivin
+try:                                    # solo existe en reporte-drivin
+    import historico_drivin
+except ImportError:
+    historico_drivin = None
 
-TZ_CHILE = ZoneInfo("America/Santiago")
+try:
+    TZ_CHILE = ZoneInfo("America/Santiago")
+except Exception:          # Windows sin el paquete tzdata: se usa la hora del PC (Chile)
+    TZ_CHILE = None
 BIMBO_BLUE = "#003087"
 URL = "https://api.github.com/repos/{repo}/contents/prediccion/{ruta}"
 URL_PODS = "https://external.driv.in/api/external/v2/pods"
@@ -100,10 +113,48 @@ def separar_entregas(d: pd.DataFrame) -> pd.DataFrame:
 
 
 # ── 1. Datos ───────────────────────────────────────────────────
-@st.cache_data(ttl=300, show_spinner=False)          # 5 min: la alerta se rearma en el día
+_CARPETA = None        # None = repo privado (Drivin) · ruta = parquet locales (PC)
+
+
+def _en_github() -> bool:
+    return _CARPETA is None
+
+
+def _configurado() -> bool:
+    if not _en_github():
+        return os.path.isdir(_CARPETA)
+    return historico_drivin is not None and historico_drivin.configurado()
+
+
 def _leer(ruta: str):
+    """Un archivo de prediccion/ (repo o carpeta local) como lista de registros."""
+    if _en_github():
+        return _leer_github(ruta)
+    # alertas/AAAA-MM-DD.json.gz → alertas_AAAA-MM-DD.parquet · seguimiento → .csv
+    if ruta.startswith("seguimiento"):
+        a = os.path.join(_CARPETA, "seguimiento.csv")
+    else:
+        tipo, _, f = ruta.partition("/")
+        a = os.path.join(_CARPETA, f"{tipo}_{f.replace('.json.gz', '')}.parquet")
+    if not os.path.exists(a):
+        return None
+    return _leer_local(a, os.path.getmtime(a))     # se relee solo si el archivo cambió
+
+
+@st.cache_data(show_spinner=False)
+def _leer_local(archivo: str, _mtime: float):
+    d = pd.read_csv(archivo) if archivo.endswith(".csv") else pd.read_parquet(archivo)
+    # Igual que lo que se sube a GitHub: fechas como texto
+    for c in d.columns:
+        if pd.api.types.is_datetime64_any_dtype(d[c]):
+            d[c] = d[c].dt.strftime("%Y-%m-%d %H:%M").str.replace(" 00:00", "", regex=False)
+    return json.loads(d.to_json(orient="records", force_ascii=False))
+
+
+@st.cache_data(ttl=300, show_spinner=False)          # 5 min: la alerta se rearma en el día
+def _leer_github(ruta: str):
     """Un archivo de prediccion/ del repo privado. None si no existe."""
-    if not historico_drivin.configurado():
+    if not _configurado():
         return None
     url = URL.format(repo=historico_drivin._secreto("HISTORICO_REPO"), ruta=ruta)
     r = requests.get(url, timeout=60, headers={
@@ -127,18 +178,31 @@ def cargar(fecha_iso: str) -> tuple[pd.DataFrame, bool]:
 
 
 def _api_key() -> str:
+    """Llave de Drivin: variable, secrets (Streamlit Cloud) o el archivo que usa
+    descargar_drivin.py en el PC (%LOCALAPPDATA%\\MC1\\drivin_api_key.txt)."""
     key = os.environ.get("DRIVIN_API_KEY", "")
     if not key:
         try:
             key = st.secrets["DRIVIN_API_KEY"]
         except Exception:
             key = ""
+    if not key:
+        for c in (os.path.join(os.environ.get("LOCALAPPDATA", ""), "MC1"),
+                  os.path.dirname(os.path.abspath(__file__))):
+            a = os.path.join(c, "drivin_api_key.txt")
+            if os.path.exists(a):
+                with open(a, encoding="utf-8-sig") as f:
+                    key = f.read().strip()
+                if key:
+                    break
     return key
 
 
 @st.cache_data(ttl=600, show_spinner=False)
 def camiones(fecha_iso: str) -> pd.DataFrame:
     """Camión de cada sala de piso según el plan de Drivin (CV + ruta)."""
+    if not _api_key():
+        return pd.DataFrame(columns=["cod_cv", "ruta", "camion"])
     try:
         r = requests.get(URL_PODS, timeout=60,
                          headers={"X-API-KEY": _api_key(), "Content-Type": "application/json"},
@@ -182,12 +246,21 @@ def excel(df: pd.DataFrame) -> bytes:
 
 
 # ── 2. Vista ───────────────────────────────────────────────────
+def _df(data, **kw):
+    """st.dataframe a todo el ancho: width="stretch" (Streamlit nuevo) o
+    use_container_width (el Streamlit del PC puede ser más antiguo)."""
+    try:
+        return st.dataframe(data, width="stretch", **kw)
+    except Exception:
+        return st.dataframe(data, use_container_width=True, **kw)
+
+
 def _tabla(x: pd.DataFrame, con_resultado: bool, clave: str):
     cols = [c for c in VISTA if c in x.columns
             and (con_resultado or c not in ("estado", "rechazado_bj"))]
     v = x[cols].rename(columns=VISTA)
-    st.dataframe(
-        v, width="stretch", hide_index=True, height=min(38 * (len(v) + 1) + 4, 520),
+    _df(
+        v, hide_index=True, height=min(38 * (len(v) + 1) + 4, 520),
         key=clave,
         column_config={
             "Programado (bandejas)": st.column_config.NumberColumn(format="%g"),
@@ -211,11 +284,11 @@ def _seguimiento():
         s["% se ajustó"] = (s["pct_se_ajusto"] * 100).round(0)
         s["% del rechazo que avisó"] = (s["cobertura"] * 100).round(0)
         s["$ rechazado de las alertas"] = s["rechazo_alertado"].map(_pesos)
-        st.dataframe(
+        _df(
             s[["fecha_entrega", "cv", "alertas", "% se rechazó", "% se ajustó",
                "$ rechazado de las alertas", "% del rechazo que avisó"]].rename(
                 columns={"fecha_entrega": "Entrega", "cv": "CV", "alertas": "Alertas"}),
-            width="stretch", hide_index=True,
+            hide_index=True,
             column_config={c: st.column_config.NumberColumn(format="%d %%")
                            for c in ["% se rechazó", "% se ajustó", "% del rechazo que avisó"]})
         st.caption("Se rechazó = la alerta era cierta y nadie la ajustó · Se ajustó = se entregó "
@@ -224,7 +297,11 @@ def _seguimiento():
                    "Prueba de 4 semanas: 38 % se rechazó y avisó el 30 %.")
 
 
-def render():
+def render(carpeta: str | None = None):
+    """carpeta=None: lee del repo privado (reporte-drivin). carpeta=ruta: lee los
+    parquet que deja prediccion_rechazo.py en el PC (reporte de rechazo)."""
+    global _CARPETA
+    _CARPETA = carpeta
     hoy = datetime.now(TZ_CHILE).date()
     st.markdown(f"<h2 style='color:{BIMBO_BLUE};margin-bottom:0'>🚦 Alerta de rechazo · "
                 "antes de cargar</h2>", unsafe_allow_html=True)
@@ -232,8 +309,9 @@ def render():
                "quién lo acciona. Solo salas de piso. Piloto: Grandes Clientes (entrega de mañana) y "
                "Lo Espejo (mañana y pasado mañana). Se arma cada mañana y se repite a las 13:20.")
 
-    if not historico_drivin.configurado():
-        st.warning("Faltan los secrets HISTORICO_REPO y HISTORICO_TOKEN.")
+    if not _configurado():
+        st.warning("Faltan los secrets HISTORICO_REPO y HISTORICO_TOKEN." if _en_github() else
+                   f"Aún no hay alertas en {carpeta}: corre prediccion_rechazo.py.")
         return
 
     # --- Filtros: fecha → CV → cadena → sala -----------------------------------
@@ -241,7 +319,7 @@ def render():
     with f5:
         st.write("")
         if st.button("🔄 Actualizar", key="al_refrescar", help="Vuelve a leer la alerta más nueva"):
-            for f in (_leer, camiones):          # borra solo lo leído por esta pestaña
+            for f in (_leer_github, _leer_local, camiones):   # solo lo leído por esta pestaña
                 getattr(f, "clear", lambda: None)()
     with f1:
         fecha = st.date_input("📅 Fecha de entrega", value=hoy + timedelta(days=1),
