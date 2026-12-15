@@ -6,7 +6,8 @@ arma cada mañana el PC del reporte de rechazo (prediccion_rechazo.py): qué
 sala × producto de la POM tiene alta probabilidad de rechazo, por qué, qué
 hacer y quién lo acciona.
 
-Piloto: Lo Espejo (entregas de mañana y pasado mañana) y Grandes Clientes (de mañana).
+Piloto: Lo Espejo y Grandes Clientes, entregas de mañana y pasado mañana (GGCC desde el
+15-12-2026: su POM se valida a 48 h aunque el programa se arme a 24 h).
 Solo salas de piso (14-12-2026): las que van en Drivin.
 Orden de gestión: CV → cadena → sala.
   Customer service  sobre stock, error en OC, sin entrega agendada
@@ -306,8 +307,9 @@ def render(carpeta: str | None = None):
     st.markdown(f"<h2 style='color:{BIMBO_BLUE};margin-bottom:0'>🚦 Alerta de rechazo · "
                 "antes de cargar</h2>", unsafe_allow_html=True)
     st.caption("Qué sala y producto de la POM tiene alta probabilidad de rechazo, qué hacer y "
-               "quién lo acciona. Solo salas de piso. Piloto: Grandes Clientes (entrega de mañana) y "
-               "Lo Espejo (mañana y pasado mañana). Se arma cada mañana y se repite a las 13:20.")
+               "quién lo acciona. Solo salas de piso. Piloto: Lo Espejo y Grandes Clientes, entregas de "
+               "mañana y pasado mañana (la de mañana se rearma con la POM más nueva). Se arma "
+               "cada mañana y se repite a las 13:20.")
 
     if not _configurado():
         st.warning("Faltan los secrets HISTORICO_REPO y HISTORICO_TOKEN." if _en_github() else
@@ -331,8 +333,8 @@ def render(carpeta: str | None = None):
         st.error(f"No se pudo leer la alerta: {e}")
         return
     if d.empty:
-        st.info(f"No hay alerta para el {fecha:%d/%m}. Grandes Clientes se alerta el día antes "
-                "y Lo Espejo dos días antes y el día antes, en la corrida de la mañana.")
+        st.info(f"No hay alerta para el {fecha:%d/%m}. Cada entrega se alerta dos días antes y "
+                "el día antes, en la corrida de la mañana (y a las 13:20).")
         _seguimiento()
         return
     # Alertas armadas antes del paso a bandejas (14-12): se muestran en unidades
