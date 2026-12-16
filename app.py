@@ -611,7 +611,7 @@ elif page=="🚗 Monitoreo Flota":
 # PAGE: STATUS ENTREGAS
 # ════════════════════════════════════════════════════════════
 elif page=="📦 Status Entregas":
-    st.markdown(f'<h2 style="color:{BIMBO_BLUE}">📦 Status de Entregas</h2>',unsafe_allow_html=True)
+    import entregas_tab   # estilo nuevo: KPI, barra de estados, rechazos/parciales para gestionar
     df_e=df.copy()
     # Smart sala filter: show sala + all salas from same vehicle
     if f_sala!="— Todas —":
@@ -623,14 +623,12 @@ elif page=="📦 Status Entregas":
     if f_motivo!="Todos": df_e=df_e[df_e["reason"]==f_motivo]
     if f_sup!="Todos": df_e=df_e[df_e["address_postal_code"]==f_sup]
     df_e["ubicacion"]=ubicacion_por_sala(df_e)
+    if df_e.empty: st.info("Sin entregas con estos filtros."); st.stop()
+    entregas_tab.encabezado(df_e)
     estado_dato.panel(df_e,"Bultos y venta transportada")
-    # KPIs
-    c1,c2,c3,c4=st.columns(4)
-    c1.metric("📦 Entregas",len(df_e))
-    otd_e=round(((df_e["status"]=="approved")|(df_e["status"]=="partial")).sum()/len(df_e)*100,1) if len(df_e) else 0
-    c2.metric("🚚 OTD",f"{otd_e}%")
-    c3.metric("📦 Bultos",f"{int(df_e['units_1'].sum()):,}")
-    c4.metric("💰 Venta transportada",f"${int(df_e['units_2'].sum()):,}")
+    entregas_tab.barra_estados(df_e)
+    entregas_tab.para_gestionar(df_e)
+    entregas_tab.titulo("Detalle por entrega",f"{len(df_e)} entregas")
     ds=df_e[["address_code","address_name","schema_name","vehicle_code","driver_name","employer_name","address_postal_code","ubicacion","tipo_viaje","units_1","units_2","dato_dist","status_display","reason","otif","near_pod","tst_imputable","espera_total_sala","espera_pre_apertura","visitas_gps"]].copy()
     ds["dato_dist"]=ds["dato_dist"].map(lambda x:"Distribuido" if x else "Validado")
     ds.columns=["Código","Sala","CV","Vehículo","Conductor","Operador","Supervisor","Ubicación","Viaje","Bultos","Venta Transportada","Dato","Status","Motivo","OTIF","Near POD","Espera Última","Espera Total","Antes 08:00","Pasadas"]
@@ -640,46 +638,15 @@ elif page=="📦 Status Entregas":
     ds["Venta Transportada"]=ds["Venta Transportada"].apply(lambda x:f"${x:,}" if x>0 else "-")
     ds=ds.fillna("-")
     st.dataframe(ds.style.map(color_status,subset=["Status"]).map(color_ubicacion,subset=["Ubicación"]).map(color_vuelta,subset=["Viaje"]).map(estado_dato.color,subset=["Dato"]),use_container_width=True,hide_index=True,height=600)
-    # Motivos chart
-    rd=df_e[df_e["reason"]!="-"]["reason"].value_counts().reset_index(); rd.columns=["Motivo","Cantidad"]
-    if not rd.empty:
-        st.markdown('<div class="section-title">📊 Distribución de motivos</div>',unsafe_allow_html=True)
-        rd["Porcentaje"]=round(rd["Cantidad"]/rd["Cantidad"].sum()*100,1)
-        rd["Label"]=rd.apply(lambda r:f"{r['Cantidad']} ({r['Porcentaje']}%)",axis=1)
-        fig=px.bar(rd,x="Cantidad",y="Motivo",orientation="h",text="Label",
-            color="Motivo",color_discrete_sequence=[BIMBO_BLUE,BIMBO_CELESTE,"#0ea5e9","#7dd3fc","#0369a1","#bae6fd","#1e40af","#60a5fa"])
-        fig.update_layout(template="plotly_white",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(255,255,255,1)",
-            font=dict(color="#1a1a2e",size=12),height=max(200,len(rd)*50+80),margin=dict(l=10,r=80,t=10,b=10),
-            showlegend=False,yaxis=dict(autorange="reversed"))
-        fig.update_traces(textposition="outside")
-        st.plotly_chart(fig,use_container_width=True)
+    entregas_tab.grafico_motivos(df_e)
 
 # ════════════════════════════════════════════════════════════
 # PAGE: RANKING SALAS
 # ════════════════════════════════════════════════════════════
 elif page=="🏆 Ranking Salas":
-    st.markdown(f'<h2 style="color:{BIMBO_BLUE}">🏆 Ranking Salas — Tiempo de Espera GPS</h2>',unsafe_allow_html=True)
-    st.caption("Detalle por sala y fecha · Ordenado de mayor a menor espera · En la primera sala del camión la espera cuenta desde las 08:00 (apertura de recepción)")
-    dt=df[df["espera_total_sala"].notna()&(df["espera_total_sala"]>0)].copy()
-    if dt.empty: st.info("Sin datos de espera GPS.")
-    else:
-        # Una fila por sala + fecha + CV
-        dd=dt.drop_duplicates(["address_code","planned_date","schema_name"])[["address_code","address_name","schema_name","planned_date","espera_max_sala","espera_total_sala","visitas_gps","pre_apertura_sala"]].copy()
-        dd["espera_total_sala"]=dd["espera_total_sala"].astype(int)
-        dd["espera_max_sala"]=dd["espera_max_sala"].astype(int)
-        dd["visitas_gps"]=dd["visitas_gps"].astype(int)
-        dd=dd.sort_values("espera_total_sala",ascending=False)
-        # Gráfico top 15
-        top15=dd.head(15).copy()
-        top15["label"]=top15["address_name"]+" ("+top15["planned_date"]+")"
-        fig=px.bar(top15,x="espera_total_sala",y="label",orientation="h",text="espera_total_sala",color="espera_total_sala",color_continuous_scale=[[0,BIMBO_CELESTE],[.5,BIMBO_BLUE],[1,BIMBO_RED]],labels={"espera_total_sala":"Espera Total (min)","label":"Sala"},hover_data={"schema_name":True})
-        fig.update_layout(**PLOTLY_BASE,height=480,showlegend=False,yaxis=dict(autorange="reversed")); fig.update_traces(textposition="outside"); fig.update_coloraxes(showscale=False)
-        st.plotly_chart(fig,use_container_width=True)
-        # Tabla completa
-        ss=dd[["address_code","address_name","schema_name","planned_date","espera_total_sala","espera_max_sala","visitas_gps","pre_apertura_sala"]].copy()
-        ss["pre_apertura_sala"]=ss["pre_apertura_sala"].astype(int)
-        ss.columns=["Código","Sala","CV","Fecha","Espera Total (min)","Espera Mayor (min)","Pasadas GPS","Antes 08:00 (min)"]
-        st.dataframe(ss,use_container_width=True,hide_index=True,height=500)
+    # Top 15 en tarjetas + tabla completa (ranking_tab.py)
+    import ranking_tab
+    ranking_tab.render(df)
 
 # ════════════════════════════════════════════════════════════
 # PAGE: TENDENCIAS
