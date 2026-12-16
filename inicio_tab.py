@@ -204,6 +204,8 @@ def _fila_alerta(a):
 CSS = """<style>
 .ini-head{display:flex;justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:8px;margin:.2rem 0 1rem}
 .ini-head h2{margin:0;color:#003087;font-weight:800}
+.ini-pulso{display:inline-block;width:14px;height:14px;border-radius:50%;background:#16a34a;margin-right:12px;vertical-align:middle;box-shadow:0 0 0 0 rgba(22,163,74,.6);animation:ini-late 1.8s infinite}
+@keyframes ini-late{0%{box-shadow:0 0 0 0 rgba(22,163,74,.55)}70%{box-shadow:0 0 0 12px rgba(22,163,74,0)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
 .ini-clock{font-size:2.6rem;font-weight:800;color:#0f172a;line-height:1}
 .ini-clock small{font-size:1rem;font-weight:500;color:#64748b;margin-left:10px}
 .ini-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;font-weight:700;font-size:.8rem}
@@ -243,7 +245,10 @@ def _encabezado(fecha, ahora, es_hoy, es_futuro):
     else:
         badge = f'<span class="ini-badge" style="background:#f1f5f9;color:#334155"><i style="background:{GRIS}"></i>DÍA CERRADO</span>'
         reloj = f'<div class="ini-clock">{f}</div>'
-    return f'<div class="ini-head"><div><h2>🚛 Red en vivo</h2>{reloj}</div>{badge}</div>'
+    # Sin ícono de camión: punto verde que late solo cuando el día está en vivo
+    punto = '<span class="ini-pulso"></span>' if es_hoy and not es_futuro else ""
+    titulo = "Red en vivo" if es_hoy and not es_futuro else "Resumen del día"
+    return f'<div class="ini-head"><div><h2>{punto}{titulo}</h2>{reloj}</div>{badge}</div>'
 
 
 def render(df, df_prev, fecha, fecha_prev, ahora, es_futuro, ubicaciones, caps,
