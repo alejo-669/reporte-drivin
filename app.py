@@ -154,10 +154,12 @@ def get_espera_historica(dates,descuentos=None):
     conn=sqlite3.connect(DB_PATH); result={}; descuentos=descuentos or {}
     try:
         ph=",".join(["?"]*len(dates))
-        for ac,pd_,ta,tst in conn.execute(f"SELECT address_code,planned_date,tracked_arrival,tracked_service_time FROM espera_visitas WHERE planned_date IN({ph})",dates).fetchall():
+        for ac,pd_,ta,tst,tl in conn.execute(f"SELECT address_code,planned_date,tracked_arrival,tracked_service_time,tracked_leave FROM espera_visitas WHERE planned_date IN({ph})",dates).fetchall():
             t=max((tst or 0)-descuentos.get((ac,pd_,ta),0),0)
-            r=result.setdefault((ac,pd_),{"total":0,"max":0,"visitas":0})
+            r=result.setdefault((ac,pd_),{"total":0,"max":0,"visitas":0,"pasadas":[]})
             r["total"]+=t; r["max"]=max(r["max"],t); r["visitas"]+=1
+            r["pasadas"].append((ta,tl,t))   # cada parada en la sala: llegada, salida, min imputables
+        for r in result.values(): r["pasadas"].sort(key=lambda x:str(x[0]))
     except: pass
     conn.close(); return result
 
@@ -289,6 +291,7 @@ def load_data(start_date,end_date):
             df["_ht"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("total"),axis=1)
             df["_hm"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("max"),axis=1)
             df["visitas_gps"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("visitas"),axis=1)
+            df["pasadas_gps"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("pasadas") or [],axis=1)
             df["espera_total_sala"]=df["_ht"].combine_first(df["espera_real"])
             df["espera_max_sala"]=df[["espera_real","_hm"]].max(axis=1)
             df["visitas_gps"]=df["visitas_gps"].fillna(1).astype(int)

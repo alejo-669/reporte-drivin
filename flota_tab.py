@@ -46,6 +46,16 @@ EST_SALA = {
 }
 
 
+def _pasadas(s):
+    """Paradas GPS de la sala [(llegada, salida, min)], de la columna pasadas_gps (app.py)."""
+    if "pasadas_gps" not in s.columns:
+        return []
+    for p in s["pasadas_gps"]:
+        if isinstance(p, (list, tuple)) and p:
+            return list(p)
+    return []
+
+
 def _detalle_salas(g, cod_actual, cerradas, visitadas, lejos_cod):
     """Una fila por sala del camión: estado, llegada y salida GPS, minutos en sala.
     Orden: primero las visitadas por hora de llegada, luego las pendientes por ETA."""
@@ -69,11 +79,19 @@ def _detalle_salas(g, cod_actual, cerradas, visitadas, lejos_cod):
         lleg = s["tracked_arrival"].dropna().min() if "tracked_arrival" in s.columns and s["tracked_arrival"].notna().any() else None
         sal = s["tracked_leave"].dropna().max() if "tracked_leave" in s.columns and s["tracked_leave"].notna().any() else None
         mins = s["tst_imputable"].max() if "tst_imputable" in s.columns else None
+        # Si volvió a la sala: todas las paradas guardadas (espera_visitas), igual que el ranking de salas.
+        # El tiempo de la sala es la suma de las paradas.
+        pasadas = _pasadas(s)
+        if pasadas:
+            lleg = pasadas[0][0]
+            sal = pasadas[-1][1] if pasadas[-1][1] else None
+            mins = sum(p[2] for p in pasadas)
         eta = str(s["eta"].dropna().iloc[0])[:5] if "eta" in s.columns and s["eta"].notna().any() else ""
         t_lleg = a_hora_chile(lleg) if lleg is not None else pd.NaT
         filas.append({"code": code, "nombre": str(s["address_name"].iloc[0])[:26], "k": k,
                       "llego": _hhmm(lleg) if lleg is not None else "", "salio": _hhmm(sal) if sal is not None else "",
                       "min": int(mins) if mins is not None and pd.notna(mins) and mins > 0 else None, "eta": eta,
+                      "paradas": [(_hhmm(a), _hhmm(l) if l else "", int(t)) for a, l, t in pasadas] if len(pasadas) > 1 else [],
                       "_orden": (0, t_lleg.strftime("%H:%M")) if pd.notna(t_lleg) else (1, eta or "99:99")})
     filas.sort(key=lambda x: x["_orden"])
     return filas
@@ -90,12 +108,16 @@ def _detalle_html(det):
             hora = f'llegó {d["llego"]}' + (f' · salió {d["salio"]}' if d["salio"] else "")
             if d["min"]:
                 hora += f' · {d["min"]} min'
+            if d.get("paradas"):
+                hora = f'{len(d["paradas"])} paradas · total {d["min"] or 0} min'
+                hora += "".join(f'<br>&nbsp;&nbsp;{i}ª: {a}' + (f'–{l}' if l else ' (en curso)') + f' · {t} min'
+                                for i, (a, l, t) in enumerate(d["paradas"], 1))
         elif d["k"] == "pendiente":
             hora = f'ETA {d["eta"]}' if d["eta"] else "sin ETA"
         else:
             hora = "sin registro GPS en la sala"
         filas.append(f'<li><span class="fl-est" style="color:{col};background:{col}14">{txt}</span>'
-                     f'<b>{escape(d["code"])}</b> {escape(d["nombre"])}<div class="fl-hora">{escape(hora)}</div></li>')
+                     f'<b>{escape(d["code"])}</b> {escape(d["nombre"])}<div class="fl-hora">{escape(hora).replace("&lt;br&gt;", "<br>").replace("&amp;nbsp;", "&nbsp;")}</div></li>')
     return (f'<details class="fl-det"><summary>Ver detalle de salas ({len(det)})</summary>'
             f'<ul>{"".join(filas)}</ul></details>')
 
@@ -138,6 +160,7 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
             nombre = str(gs["address_name"].iloc[0])[:30] if not gs.empty else ""
         minutos = llegada = None
         pre_apertura = False
+        n_parada = min_parada = None
 
         # Salas que faltan: ni cerradas ni visitadas por GPS, en orden de ETA (sin la sala actual)
         pend = g[~g["address_code"].astype(str).isin(hechas)].drop_duplicates("address_code").copy()
@@ -155,6 +178,11 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
             gs = g[g["address_code"].astype(str) == cod]
             m = gs["tst_imputable"].max() if not gs.empty else None
             minutos = int(m) if m is not None and pd.notna(m) else None
+            pas = _pasadas(gs) if not gs.empty else []
+            if len(pas) > 1:
+                # Volvió a la sala: el tiempo de la sala es la suma de las paradas (alerta y color con el total)
+                n_parada, min_parada = len(pas), minutos      # min_parada: solo la parada actual
+                minutos = max(int(sum(p[2] for p in pas)), minutos or 0)
             if not gs.empty:
                 llegada = _hhmm(gs["tracked_arrival"].dropna().min()) if gs["tracked_arrival"].notna().any() else None
                 pre_apertura = bool((gs.get("espera_pre_apertura", pd.Series(dtype=float)).fillna(0) > 0).any())
@@ -182,7 +210,8 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
                       "centro": str(r0["schema_name"]), "estado": estado, "texto": texto, "minutos": minutos,
                       "salas": salas, "gestionadas": gest, "sin_cierre": sin_cierre, "cerrada_lejos": cerrada_lejos, "rechazos": rech, "parciales": parc,
                       "inicio": _hhmm(r0["route_started_at"]), "fin": _hhmm(r0["route_finished_at"]),
-                      "gravedad": grav, "pendientes": pendientes, "llegada": llegada, "pre_apertura": pre_apertura})
+                      "gravedad": grav, "pendientes": pendientes, "llegada": llegada, "pre_apertura": pre_apertura,
+                      "n_parada": n_parada, "min_parada": min_parada})
     r = pd.DataFrame(filas)
     if r.empty:
         return r
@@ -219,8 +248,12 @@ def _tarjeta_camion(c):
         cs = VERDE if m < MIN_ATENCION_SALA else (AMBAR if m <= 90 else ROJO)
         nota = "desde las 08:00 (llegó " + c["llegada"] + ")" if c["pre_apertura"] and c["llegada"] else \
                (f"llegó a las {c['llegada']}" if c["llegada"] else "")
+        if c.get("n_parada") and pd.notna(c["n_parada"]):
+            nota = (f'en total, {int(c["n_parada"])} paradas · esta parada {int(c["min_parada"] or 0)} min'
+                    + (f' (llegó {c["llegada"]})' if c["llegada"] else ""))
         sala_html = (f'<div class="fl-sala" style="background:{cs}14;border-color:{cs}55">'
-                     f'<span class="fl-min" style="color:{cs}">⏱️ {m} min</span><span>en esta sala · {nota}</span></div>')
+                     f'<span class="fl-min" style="color:{cs}">⏱️ {m} min</span><span>'
+                     f'{nota if c.get("n_parada") and pd.notna(c["n_parada"]) else "en esta sala · " + nota}</span></div>')
     # Salas que le faltan, en orden de llegada estimada
     falta_html = ""
     if c["estado"] == "En sala" and not c["pendientes"]:
