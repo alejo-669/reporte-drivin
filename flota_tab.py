@@ -28,6 +28,14 @@ def _hhmm(ts):
     return "-" if t is pd.NaT or pd.isna(t) else t.strftime("%H:%M")
 
 
+def _entero(x, defecto=0):
+    """int seguro: None o NaN (pandas convierte None en NaN al armar el DataFrame) → defecto."""
+    try:
+        return defecto if x is None or pd.isna(x) else int(x)
+    except (TypeError, ValueError):
+        return defecto
+
+
 def _sala_de(ubicacion: str) -> str:
     """Código de sala dentro del texto de ubicación ('📍 En sala 4726' → '4726')."""
     s = str(ubicacion or "")
@@ -249,7 +257,7 @@ def _tarjeta_camion(c):
         nota = "desde las 08:00 (llegó " + c["llegada"] + ")" if c["pre_apertura"] and c["llegada"] else \
                (f"llegó a las {c['llegada']}" if c["llegada"] else "")
         if c.get("n_parada") and pd.notna(c["n_parada"]):
-            nota = (f'en total, {int(c["n_parada"])} paradas · esta parada {int(c["min_parada"] or 0)} min'
+            nota = (f'en total, {_entero(c["n_parada"])} paradas · esta parada {_entero(c["min_parada"])} min'
                     + (f' (llegó {c["llegada"]})' if c["llegada"] else ""))
         sala_html = (f'<div class="fl-sala" style="background:{cs}14;border-color:{cs}55">'
                      f'<span class="fl-min" style="color:{cs}">⏱️ {m} min</span><span>'
