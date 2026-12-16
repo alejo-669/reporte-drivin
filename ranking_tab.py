@@ -12,6 +12,7 @@ La espera ya viene ajustada (primera sala desde las 08:00, espera_apertura.py).
 from html import escape
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 from inicio_tab import AZUL, ROJO, AMBAR, CELESTE, CSS, fmt_n, _tarjeta
@@ -94,7 +95,28 @@ def render(df):
                 f'<div class="rk-bar"><div style="width:{m / peor * 100:.0f}%;background:{col}"></div></div></div>'
                 f'<div class="rk-v"><b style="color:{col}">{m}</b><small>min</small></div></div>')
 
-    st.markdown('<div class="en-sec">Top 15<span>de mayor a menor espera</span></div>'
+    # Gráfico: todas las salas en la misma escala, con las líneas de 60 y 90 min
+    top = dd.head(15).iloc[::-1]
+    etiquetas = [f"{str(n)[:28]} · {_fecha(f)}" for n, f in zip(top["address_name"], top["planned_date"])]
+    fig = go.Figure(go.Bar(x=top["espera_total_sala"], y=etiquetas, orientation="h",
+                           marker_color=[_color(m) for m in top["espera_total_sala"]],
+                           text=[f"{m} min" for m in top["espera_total_sala"]], textposition="outside",
+                           cliponaxis=False, customdata=top[["address_code", "schema_name"]].values,
+                           hovertemplate="%{y}<br>Sala %{customdata[0]} · %{customdata[1]}<br>%{x} min<extra></extra>"))
+    for umbral, col in ((UMBRAL_AMBAR, AMBAR), (UMBRAL_ROJO, ROJO)):
+        fig.add_vline(x=umbral, line_dash="dot", line_color=col, line_width=1.5,
+                      annotation_text=f"{umbral} min", annotation_position="top",
+                      annotation_font=dict(color=col, size=11))
+    fig.update_layout(template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      font=dict(color="#0f172a", size=12), height=36 * len(top) + 70, showlegend=False,
+                      margin=dict(l=10, r=60, t=30, b=10),
+                      xaxis=dict(title=None, ticksuffix=" min", gridcolor="#eef2f7", range=[0, peor * 1.12]),
+                      yaxis=dict(title=None))
+    st.markdown('<div class="en-sec">Top 15<span>misma escala para comparar · líneas en 60 y 90 min</span></div>',
+                unsafe_allow_html=True)
+    st.plotly_chart(fig, use_container_width=True)
+
+    st.markdown('<div class="en-sec">Detalle del top 15<span>de mayor a menor espera</span></div>'
                 f'<div class="fl-grid">{"".join(tarjeta(i + 1, r) for i, (_, r) in enumerate(dd.head(15).iterrows()))}</div>',
                 unsafe_allow_html=True)
 

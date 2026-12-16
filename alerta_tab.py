@@ -273,6 +273,8 @@ CSS = """<style>
 .ar-sala .t .m{font-weight:800;font-size:1.1rem;white-space:nowrap}
 .ar-sala .s{color:#64748b;font-size:.8rem;margin-top:2px}
 .ar-sala .c{margin-top:6px;font-size:.8rem;color:#334155}
+.ar-sala .p{margin-top:5px;font-size:.8rem;color:#1e293b;line-height:1.4}
+.ar-sala .p .e{font-weight:700;font-size:.68rem;text-transform:uppercase;padding:1px 7px;border-radius:999px;margin-right:6px}
 @media (max-width:900px){.ar-grid{grid-template-columns:repeat(2,1fr);gap:8px}.ar-val{font-size:1.4rem}.ar-card{padding:10px 12px}}
 </style>"""
 
@@ -298,6 +300,21 @@ def _salas_prioridad(x: pd.DataFrame, n: int = 6):
           .sort_values("riesgo", ascending=False).head(n))
     if g.empty:
         return
+    def productos(fila, prioridad):
+        """Productos de la sala con esa prioridad, de más a menos $ en riesgo."""
+        p = x[(x["cv"] == fila["cv"]) & (x["cadena"] == fila["cadena"]) & (x["sala"] == fila["sala"])
+              & ((x["prioridad"] == ALTA) == (prioridad == ALTA))]
+        return p.sort_values("riesgo_pesos", ascending=False)["producto"].astype(str).tolist()
+
+    def lista(nombres, color, etiqueta, maximo=4):
+        if not nombres:
+            return ""
+        txt = ", ".join(escape(n) for n in nombres[:maximo])
+        if len(nombres) > maximo:
+            txt += f" y {len(nombres) - maximo} más"
+        return (f'<div class="p"><span class="e" style="background:{color}1a;color:{color}">{etiqueta}</span>'
+                f'{txt}</div>')
+
     tarjetas = []
     for _, r in g.iterrows():
         col = ROJO if r["alta"] else AMBAR
@@ -308,7 +325,8 @@ def _salas_prioridad(x: pd.DataFrame, n: int = 6):
             f'<div class="ar-sala" style="border-left-color:{col}">'
             f'<div class="t"><b>{escape(str(r["sala"]))[:40]}</b><span class="m" style="color:{col}">{_pesos(r["riesgo"])}</span></div>'
             f'<div class="s">{escape(str(r["cadena"]))} · {escape(str(r["cv"]))} · camión {escape(str(r["camion"]))}</div>'
-            f'<div class="c">{r["alertas"]} producto{"s" if r["alertas"] != 1 else ""}{alta_txt} · {quien}</div></div>')
+            f'<div class="c">{r["alertas"]} producto{"s" if r["alertas"] != 1 else ""}{alta_txt} · {quien}</div>'
+            f'{lista(productos(r, ALTA), ROJO, "Alta")}{lista(productos(r, "media"), AMBAR, "Media")}</div>')
     _seccion("Dónde mirar primero", "más $ en riesgo", ROJO, f"las {len(g)} salas con más plata en juego")
     st.markdown(f'<div class="ar-salas">{"".join(tarjetas)}</div>', unsafe_allow_html=True)
 
