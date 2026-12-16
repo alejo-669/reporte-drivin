@@ -580,61 +580,24 @@ else: hr_prom="-"
 # PAGE: INICIO
 # ════════════════════════════════════════════════════════════
 if page=="🏠 Inicio":
-    st.markdown(f'<h2 style="color:{BIMBO_BLUE}">🏠 Dashboard Operacional — {start_d.strftime("%d/%m/%Y")}</h2>',unsafe_allow_html=True)
-    estado_dato.panel(df,"Bultos y venta transportada")
-    k1,k2,k3,k4=st.columns(4)
-    k1.metric("📦 Entregas",f"{total_ent:,}")
-    k2.metric("🚚 OTD",f"{otd}%")
-    k3.metric("✅ OTIF",f"{otif_pct}%")
-    k4.metric("🕐 Hr Prom. Inicio",hr_prom)
-    k5,k6,k7,k8=st.columns(4)
-    k5.metric("❌ Rechazos",rechazos)
-    k6.metric("⚠️ Parciales",parciales)
-    k7.metric("📦 Bultos",f"{total_bultos:,}")
-    k8.metric("💰 Venta transportada",f"${total_venta:,}",help="Lo que sale del CV (incluye rechazos posteriores). Distribuido si el CV pasó por el botón 3; si no, validado.")
-
-    st.divider()
-    st.markdown(f'<div class="section-title">🔔 Alertas del Día</div>',unsafe_allow_html=True)
-
-    # Alerta: rutas sin iniciar pasadas las 7AM
-    if es_futuro:
-        # Plan de un día que aún no llega: que no esté iniciado es lo normal, no una alerta
-        st.markdown(f'<div class="alerta-blue">🗓️ Plan programado para el {start_d.strftime("%d/%m/%Y")}: {len(vehiculos_u)} vehículos, aún sin salir a ruta</div>',unsafe_allow_html=True)
-    elif NOW_CHILE.hour>=ALERTA_HR_INICIO and sin_iniciar>0:
-        st.markdown(f'<div class="alerta-box">🔴 {sin_iniciar} ruta(s) sin iniciar (ya pasaron las {ALERTA_HR_INICIO}:00 AM) de {len(vehiculos_u)} vehículos</div>',unsafe_allow_html=True)
-    elif sin_iniciar>0:
-        st.markdown(f'<div class="alerta-yellow">⚠️ {sin_iniciar} ruta(s) sin iniciar de {len(vehiculos_u)} vehículos</div>',unsafe_allow_html=True)
-
-    # Alerta: camiones con más de 90 min en sala
-    # (en la primera sala cuenta desde las 08:00, ver espera_apertura.py)
-    en_sala_larga=df[(df["tst_imputable"].notna())&(df["tst_imputable"]>ALERTA_MIN_SALA)&(~df["status"].isin(["approved","rejected","partial"]))].drop_duplicates(["vehicle_code","address_code"])
-    if not en_sala_larga.empty:
-        st.markdown(f'<div class="alerta-box">⏱️ {len(en_sala_larga)} camión(es) con más de {ALERTA_MIN_SALA} min en sala:</div>',unsafe_allow_html=True)
-        for _,r in en_sala_larga.iterrows():
-            st.markdown(f"&nbsp;&nbsp;&nbsp;🚛 **{r['vehicle_code']}** → Sala {r['address_code']} ({r['address_name'][:25]}) — **{int(r['tst_imputable'])} min**")
-
-    # Alerta: salas con rechazos
-    rech_df=df[df["status"]=="rejected"]
-    if not rech_df.empty:
-        st.markdown(f'<div class="alerta-yellow">❌ {len(rech_df)} rechazo(s) del día:</div>',unsafe_allow_html=True)
-        for _,r in rech_df.iterrows():
-            st.markdown(f"&nbsp;&nbsp;&nbsp;Sala {r['address_code']} ({r['address_name'][:25]}) — Motivo: {r['reason']}")
-
-    # Alerta: segunda vuelta con Max Cube < 50%
+    # Vista "Red en vivo" (inicio_tab.py). Compara contra el último día anterior con operación.
+    import inicio_tab
+    def _dia_con_operacion(dia):
+        """Paradas de un día puntual, con el mismo filtro de CV de la página."""
+        x=load_data(dia.strftime("%Y-%m-%d"),dia.strftime("%Y-%m-%d"))
+        if x.empty: return x
+        x=x[pd.to_datetime(x["planned_date"],errors="coerce").dt.date==dia]
+        return x[x["schema_name"]==f_centro] if f_centro!="Todos" else x
+    df_prev,fecha_prev=pd.DataFrame(),None
+    for _n in range(1,5):   # hasta 4 días atrás (salta domingos y feriados)
+        _d=start_d-timedelta(days=_n)
+        try: _x=_dia_con_operacion(_d)
+        except Exception: _x=pd.DataFrame()
+        if not _x.empty: df_prev,fecha_prev=_x,_d; break
     fletes,caps=load_vehicle_info()
-    df_2da=df[df["trip_number"]==2].copy()
-    if not df_2da.empty:
-        v2=df_2da.groupby("vehicle_code").agg(bultos=("units_1","sum")).reset_index()
-        v2["cap"]=v2["vehicle_code"].map(caps).fillna(0)
-        v2["mc"]=v2.apply(lambda r:round(r["bultos"]/r["cap"]*100) if r["cap"]>0 else 0,axis=1)
-        low_mc=v2[v2["mc"]<50]
-        if not low_mc.empty:
-            st.markdown(f'<div class="alerta-yellow">📦 {len(low_mc)} segunda(s) vuelta con Max Cube &lt; 50%:</div>',unsafe_allow_html=True)
-            for _,r in low_mc.iterrows():
-                st.markdown(f"&nbsp;&nbsp;&nbsp;🚛 **{r['vehicle_code']}** — {r['bultos']} bultos / {int(r['cap'])} cap. = **{r['mc']}%**")
-
-    if sin_iniciar==0 and en_sala_larga.empty and rech_df.empty:
-        st.success("✅ Sin alertas por el momento")
+    inicio_tab.render(df,df_prev,start_d,fecha_prev,NOW_CHILE,es_futuro,ubicacion_vehiculos(df),caps,
+                      ALERTA_MIN_SALA,ALERTA_HR_INICIO,
+                      panel_dato=lambda:estado_dato.panel(df,"Bultos y venta transportada"))
 
 # ════════════════════════════════════════════════════════════
 # PAGE: MONITOREO FLOTA

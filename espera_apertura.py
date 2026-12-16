@@ -82,3 +82,7 @@ def descuentos_por_visita(df: pd.DataFrame, antes_apertura: pd.Series) -> dict:
     d = df.loc[m, ["address_code", "planned_date", "tracked_arrival"]].assign(minutos=antes_apertura[m])
     d = d.drop_duplicates(["address_code", "planned_date", "tracked_arrival"])
     return {(r.address_code, r.planned_date, r.tracked_arrival): r.minutos for r in d.itertuples()}
+
+
+# Uso público (otras páginas: "hace X min", hora de inicio de ruta)
+a_hora_chile = _a_hora_chile
