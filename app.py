@@ -330,7 +330,8 @@ def ubicacion_vehiculos(df):
         cand=g[(g["tracked_service_time"].notna())&(g["tracked_service_time"]>0)&(~g["status"].isin(["approved","rejected","partial"]))&(g["tracked_leave"].isna())]
         if not cand.empty: ub[v]=f"📍 En sala {cand.loc[cand['tracked_service_time'].idxmax(),'address_code']}"; continue
         # Prioridad 4: próxima sala pendiente
-        pend=g[g["tracked_arrival"].isna()].copy()
+        # (sin salas ya cerradas por el conductor, aunque el GPS no lo haya visto ahí)
+        pend=g[g["tracked_arrival"].isna()&~g["status"].isin(["approved","rejected","partial"])].copy()
         if not pend.empty:
             pend["_e"]=pd.to_datetime(pend["planned_date"]+" "+pend["eta"].fillna("23:59"),errors="coerce")
             pend=pend.sort_values("_e"); ub[v]=f"🚛 En ruta hacia sala {pend.iloc[0]['address_code']}"; continue
