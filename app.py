@@ -517,7 +517,7 @@ with st.sidebar:
     if page=="🚗 Monitoreo Flota":
         ops=["Todos"]+sorted(df["employer_name"].replace("-",pd.NA).dropna().unique().tolist())
         f_op=st.selectbox("🚚 Operador",ops)
-        f_estado=st.selectbox("📍 Estado",["Todos","En ruta","Finalizada","Sin iniciar"])
+        f_estado=st.selectbox("📍 Estado",["Todos","En ruta","En sala","Finalizada","Sin iniciar"])
     elif page=="📦 Status Entregas":
         salas_list=["— Todas —"]+sorted(df["address_code"].dropna().unique().tolist())
         f_sala=st.selectbox("🏪 Sala (muestra camión completo)",salas_list)
@@ -603,28 +603,9 @@ if page=="🏠 Inicio":
 # PAGE: MONITOREO FLOTA
 # ════════════════════════════════════════════════════════════
 elif page=="🚗 Monitoreo Flota":
-    st.markdown(f'<h2 style="color:{BIMBO_BLUE}">🚗 Monitoreo de Flota</h2>',unsafe_allow_html=True)
-    ub=ubicacion_vehiculos(df)
-    # Calcular cantidad de salas por vehículo
-    salas_por_veh=df.groupby("vehicle_code")["address_code"].nunique().to_dict()
-    dv=df.drop_duplicates("vehicle_code").copy()
-    dv["estado"]=dv.apply(lambda r:"Finalizada" if r["route_is_finished"] else("En ruta" if r["route_is_started"] else "Sin iniciar"),axis=1)
-    dv["ubicacion"]=dv["vehicle_code"].map(ub).fillna("-")
-    dv["cant_salas"]=dv["vehicle_code"].map(salas_por_veh).fillna(0).astype(int)
-    dv["hr_inicio"]=dv["route_started_at"].apply(parse_hour_chile)
-    dv["hr_fin"]=dv["route_finished_at"].apply(parse_hour_chile)
-    # Filters
-    if f_op!="Todos": dv=dv[dv["employer_name"]==f_op]
-    if f_estado!="Todos": dv=dv[dv["estado"]==f_estado]
-    # KPIs
-    c1,c2,c3,c4=st.columns(4)
-    c1.metric("🚛 Vehículos",len(dv))
-    c2.metric("✅ Finalizadas",(dv["estado"]=="Finalizada").sum())
-    c3.metric("🔵 En ruta",(dv["estado"]=="En ruta").sum())
-    c4.metric("🔴 Sin iniciar",(dv["estado"]=="Sin iniciar").sum())
-    ds=dv[["vehicle_code","driver_name","employer_name","schema_name","estado","ubicacion","cant_salas","hr_inicio","hr_fin"]].copy()
-    ds.columns=["Vehículo","Conductor","Operador","Centro","Estado","Ubicación Actual","Salas","Inicio","Fin"]
-    st.dataframe(ds.sort_values("Estado").style.map(color_estado,subset=["Estado"]).map(color_ubicacion,subset=["Ubicación Actual"]),use_container_width=True,hide_index=True,height=600)
+    # Una tarjeta por camión, ordenadas por prioridad (flota_tab.py)
+    import flota_tab
+    flota_tab.render(df,ubicacion_vehiculos(df),NOW_CHILE,es_futuro,ALERTA_MIN_SALA,ALERTA_HR_INICIO,f_op,f_estado)
 
 # ════════════════════════════════════════════════════════════
 # PAGE: STATUS ENTREGAS
