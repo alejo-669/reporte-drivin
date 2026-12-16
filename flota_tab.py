@@ -49,7 +49,16 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
         if cod:
             gs = g[g["address_code"].astype(str) == cod]
             nombre = str(gs["address_name"].iloc[0])[:30] if not gs.empty else ""
-        minutos = None
+        minutos = llegada = None
+        pre_apertura = False
+
+        # Salas que faltan: sin ningún pedido gestionado, en orden de ETA (sin la sala actual)
+        hechas = set(g[g["status"].isin(CERRADOS)]["address_code"].astype(str))
+        pend = g[~g["address_code"].astype(str).isin(hechas)].drop_duplicates("address_code").copy()
+        pend["eta_txt"] = pend["eta"].fillna("99:99").astype(str).str[:5] if "eta" in pend.columns else "99:99"
+        pend = pend.sort_values("eta_txt")
+        pendientes = [(str(x.address_code), str(x.address_name)[:24], x.eta_txt if x.eta_txt != "99:99" else "")
+                      for x in pend.itertuples() if str(x.address_code) != cod or "En sala" not in ubi]
 
         if r0["route_is_finished"]:
             estado, texto = "Finalizada", f"✅ Finalizó a las {_hhmm(r0['route_finished_at'])}"
@@ -60,7 +69,10 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
             gs = g[g["address_code"].astype(str) == cod]
             m = gs["tst_imputable"].max() if not gs.empty else None
             minutos = int(m) if m is not None and pd.notna(m) else None
-            texto = f"📍 En sala {cod} {nombre}" + (f" · <b>{minutos} min</b>" if minutos is not None else "")
+            if not gs.empty:
+                llegada = _hhmm(gs["tracked_arrival"].dropna().min()) if gs["tracked_arrival"].notna().any() else None
+                pre_apertura = bool((gs.get("espera_pre_apertura", pd.Series(dtype=float)).fillna(0) > 0).any())
+            texto = f"📍 En sala {cod} {nombre}"
         else:
             estado = "En ruta"
             texto = f"🚛 Hacia sala {cod} {nombre}" if cod else "🚛 En ruta"
@@ -82,7 +94,7 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
                       "centro": str(r0["schema_name"]), "estado": estado, "texto": texto, "minutos": minutos,
                       "salas": salas, "gestionadas": gest, "rechazos": rech, "parciales": parc,
                       "inicio": _hhmm(r0["route_started_at"]), "fin": _hhmm(r0["route_finished_at"]),
-                      "gravedad": grav})
+                      "gravedad": grav, "pendientes": pendientes, "llegada": llegada, "pre_apertura": pre_apertura})
     r = pd.DataFrame(filas)
     if r.empty:
         return r
@@ -103,12 +115,33 @@ def _tarjeta_camion(c):
     meta = (f'Inicio {c["inicio"]}' if c["inicio"] != "-" else "Aún no inicia") + (f' · Fin {c["fin"]}' if c["fin"] != "-" else "")
     if marcas:
         meta += " · " + " ".join(marcas)
+    # Tiempo en la sala actual, destacado (verde < 60, ámbar hasta 90, rojo sobre 90)
+    sala_html = ""
+    if c["estado"] == "En sala" and c["minutos"] is not None and pd.notna(c["minutos"]):
+        m = int(c["minutos"])
+        cs = VERDE if m < MIN_ATENCION_SALA else (AMBAR if m <= 90 else ROJO)
+        nota = "desde las 08:00 (llegó " + c["llegada"] + ")" if c["pre_apertura"] and c["llegada"] else \
+               (f"llegó a las {c['llegada']}" if c["llegada"] else "")
+        sala_html = (f'<div class="fl-sala" style="background:{cs}14;border-color:{cs}55">'
+                     f'<span class="fl-min" style="color:{cs}">⏱️ {m} min</span><span>en esta sala · {nota}</span></div>')
+    # Salas que le faltan, en orden de llegada estimada
+    falta_html = ""
+    if c["estado"] == "En sala" and not c["pendientes"]:
+        falta_html = '<div class="fl-falta"><div class="fl-falta-h">Es su última sala</div></div>'
+    elif c["estado"] != "Finalizada" and c["pendientes"]:
+        items = "".join(f'<li><b>{escape(code)}</b> {escape(nom)}<span>{escape(eta)}</span></li>'
+                        for code, nom, eta in c["pendientes"][:4])
+        extra = f'<li class="fl-mas">+ {len(c["pendientes"]) - 4} más</li>' if len(c["pendientes"]) > 4 else ""
+        falta_html = (f'<div class="fl-falta"><div class="fl-falta-h">Le falta{"n" if len(c["pendientes"]) != 1 else ""} {len(c["pendientes"])} '
+                      f'sala{"s" if len(c["pendientes"]) != 1 else ""}</div><ol>{items}{extra}</ol></div>')
+    elif c["estado"] != "Finalizada" and c["estado"] != "Sin iniciar":
+        falta_html = '<div class="fl-falta"><div class="fl-falta-h">Sin salas pendientes</div></div>'
     return (f'<div class="fl-card" style="border-left-color:{col}">'
             f'<div class="fl-top"><span class="fl-pat" style="background:{col}1a;color:{col}">{escape(c["vehicle_code"])}</span>'
             f'<div class="fl-tit"><b>{escape(c["conductor"])}</b><br><span>{escape(c["operador"])} · {escape(c["centro"])}</span></div>'
             f'<div class="fl-av"><b style="color:{col}">{c["gestionadas"]}/{c["salas"]}</b><small>salas</small></div></div>'
-            f'<div class="fl-ubi">{c["texto"]}</div>'
-            f'<div class="fl-bar"><div style="width:{av:.0f}%;background:{col}"></div></div>'
+            f'<div class="fl-ubi">{c["texto"]}</div>{sala_html}'
+            f'<div class="fl-bar"><div style="width:{av:.0f}%;background:{col}"></div></div>{falta_html}'
             f'<div class="fl-meta"><span>{meta}</span><span class="fl-chip" style="color:{col}">{ETIQUETA[c["gravedad"]]}</span></div></div>')
 
 
@@ -125,6 +158,14 @@ CSS_FLOTA = """<style>
 .fl-bar{height:6px;background:#f1f5f9;border-radius:3px;overflow:hidden}
 .fl-bar div{height:100%;border-radius:3px}
 .fl-meta{display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:.78rem;color:#64748b}
+.fl-sala{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;border:1px solid;border-radius:9px;padding:7px 10px;margin:0 0 9px;font-size:.8rem;color:#475569}
+.fl-min{font-size:1.15rem;font-weight:800}
+.fl-falta{margin-top:9px;font-size:.8rem;color:#334155}
+.fl-falta-h{font-weight:700;color:#475569;text-transform:uppercase;font-size:.7rem;letter-spacing:.3px;margin-bottom:3px}
+.fl-falta ol{margin:0;padding-left:18px}
+.fl-falta li{padding:1px 0}
+.fl-falta li span{float:right;color:#64748b;font-variant-numeric:tabular-nums}
+.fl-falta li.fl-mas{list-style:none;margin-left:-18px;color:#64748b}
 .fl-chip{font-weight:700;font-size:.72rem;text-transform:uppercase;letter-spacing:.3px}
 .ini-grid.fl5{grid-template-columns:repeat(5,1fr)}
 @media (max-width:900px){.ini-grid.fl5{grid-template-columns:repeat(2,1fr)}.fl-span{grid-column:1 / -1}.fl-grid{grid-template-columns:1fr}}
