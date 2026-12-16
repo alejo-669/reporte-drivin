@@ -34,9 +34,16 @@ import plotly.graph_objects as go
 import requests
 import streamlit as st
 
+# Estilo común del dashboard (15-12-2026): tarjetas KPI y títulos de sección
+from inicio_tab import CSS, _tarjeta, estilos
+from flota_tab import CSS_FLOTA
+from entregas_tab import CSS_ENTREGAS
+from paginas_analisis import CSS_ANALISIS
+
 TZ_CHILE = ZoneInfo("America/Santiago")
 BIMBO_BLUE = "#003087"
-AMBAR = "#F0A202"
+AMBAR = "#d97706"
+AZUL_CLARO = "#2563eb"
 ROJO = "#dc2626"
 VERDE = "#16a34a"
 GRIS = "#94a3b8"
@@ -201,6 +208,8 @@ def _delta(v) -> str:
     """Variación con signo: +12 / -3 / 0."""
     if v is None or pd.isna(v):
         return ""
+    if round(v) == 0:          # evita "-0" cuando la diferencia es mínima
+        return "0"
     return ("+" if v > 0 else "") + _n(v)
 
 
@@ -212,6 +221,24 @@ def _formatear(tabla: pd.DataFrame, enteros=(), deltas=(), pesos=(), pct=()):
     fmt.update({c: (lambda v: "" if pd.isna(v) else f"{v:.1f}%".replace(".", ","))
                 for c in pct if c in tabla})
     return tabla.style.format(fmt)
+
+
+def _grid(tarjetas: list[str]):
+    st.markdown(f'<div class="ini-grid" style="grid-template-columns:repeat({min(len(tarjetas), 6)},1fr)">'
+                f'{"".join(tarjetas)}</div>', unsafe_allow_html=True)
+
+
+def _seccion(texto: str, detalle: str = ""):
+    st.markdown(f'<div class="en-sec">{texto}<span>{detalle}</span></div>', unsafe_allow_html=True)
+
+
+def _fig_base(fig, alto: int, **kw):
+    """Mismo aspecto que el resto del dashboard: fondo limpio, grilla suave, sin título interno."""
+    fig.update_layout(template="plotly_white", paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      font=dict(color="#0f172a", size=12), height=alto, showlegend=False,
+                      margin=dict(l=10, r=30, t=20, b=10), **kw)
+    fig.update_yaxes(gridcolor="#eef2f7")
+    return fig
 
 
 def _chequeo_venta(df: pd.DataFrame) -> list[str]:
@@ -242,10 +269,9 @@ def _grafico_cascada(c: dict, titulo: str, pesos: bool):
         text=[fmt(v) if i in (0, ultimo) else ("+" if v > 0 else "") + fmt(v) for i, v in enumerate(valores)],
         textposition="outside",
         increasing={"marker": {"color": VERDE}}, decreasing={"marker": {"color": ROJO}},
-        totals={"marker": {"color": BIMBO_BLUE}}, connector={"line": {"color": GRIS}}))
-    fig.update_layout(title=dict(text=titulo, font=dict(color=BIMBO_BLUE, size=15)), template="plotly_white",
-                      height=380, margin=dict(l=10, r=10, t=50, b=10), showlegend=False)
-    return fig
+        totals={"marker": {"color": BIMBO_BLUE}}, connector={"line": {"color": GRIS, "dash": "dot"}},
+        cliponaxis=False))
+    return _fig_base(fig, 380)
 
 
 def _tab_productos(df: pd.DataFrame):
@@ -265,20 +291,19 @@ def _tab_productos(df: pd.DataFrame):
 
     # Conclusión primero: cuánto se perdió y cuántos productos lo explican
     n80 = int((rk["acum"] < 80).sum()) + 1
-    k = st.columns(4)
-    k[0].metric("Venta no despachada", _pesos(total))
-    k[1].metric("Productos con quiebre", f"{len(rk)}")
-    k[2].metric("Salas afectadas", f"{qp['sala'].nunique()}")
-    k[3].metric("Explican el 80%", f"{min(n80, len(rk))} productos")
+    _grid([_tarjeta("💸", "Venta no despachada", _pesos(total), "Pedido por la sala que no salió", "", ROJO),
+           _tarjeta("📦", "Productos con quiebre", f"{len(rk)}", "En el rango elegido", ""),
+           _tarjeta("🏪", "Salas afectadas", f"{qp['sala'].nunique()}", "Con al menos un producto", ""),
+           _tarjeta("🎯", "Explican el 80 %", f"{min(n80, len(rk))}", "productos (dónde enfocar)", "", AMBAR)])
 
     top = rk.head(10).iloc[::-1]
     fig = go.Figure(go.Bar(x=top["venta"], y=top["descripcion"].where(top["descripcion"] != "", top["producto"]),
                            orientation="h", marker_color=ROJO,
-                           text=[_pesos(v) for v in top["venta"]], textposition="outside"))
-    fig.update_layout(title="Top 10 productos por venta no despachada", template="plotly_white",
-                      height=120 + 32 * len(top), margin=dict(l=10, r=60, t=50, b=10),
-                      xaxis=dict(showticklabels=False))
-    st.plotly_chart(fig, width="stretch")
+                           text=[_pesos(v) for v in top["venta"]], textposition="outside", cliponaxis=False))
+    _seccion("Top 10 productos", "por venta no despachada")
+    st.plotly_chart(_fig_base(fig, 60 + 34 * len(top), xaxis=dict(showticklabels=False, showgrid=False),
+                              yaxis=dict(title=None)).update_layout(margin=dict(l=10, r=90, t=10, b=10)),
+                    width="stretch")
 
     tabla = rk.rename(columns={"producto": "Producto", "descripcion": "Descripción", "salas": "Salas",
                                "unidades": "Unidades no despachadas", "envases": "Envases no despachados",
@@ -300,9 +325,12 @@ def _tab_productos(df: pd.DataFrame):
 
 
 def render():
-    st.markdown(f'<h2 style="color:{BIMBO_BLUE}">⚖️ Plan vs Distribución</h2>', unsafe_allow_html=True)
-    st.caption("Qué cambió entre lo programado y lo que salió, sala por sala. Cambio comercial = ventas "
-               "modificó el pedido; quiebre = no había producto. Se llena con el botón 3 del bot DRIVIN.")
+    estilos(CSS, CSS_FLOTA, CSS_ENTREGAS, CSS_ANALISIS)
+    st.markdown('<div class="ini-head"><div><h2>Plan vs distribución</h2>'
+                '<p style="margin:.25rem 0 0;color:#64748b;font-size:.9rem">Qué cambió entre lo programado y lo '
+                'que salió, sala por sala. <b>Cambio comercial</b> = ventas modificó el pedido · '
+                '<b>Quiebre</b> = no había producto. Se llena con el botón 3 del bot DRIVIN.</p></div></div>',
+                unsafe_allow_html=True)
     if not _api_key():
         st.warning("⚠️ Sin API Key. Verifica Settings → Secrets (DRIVIN_API_KEY).")
         return
@@ -343,8 +371,8 @@ def render():
     pend = df[(df["estado"].isin(["NUEVA", "REVALIDADA"])) & (df["camion"] == "") &
               (pd.to_datetime(df["fecha"]).dt.date >= hoy)]
     if not pend.empty:
-        st.markdown(f'<div class="alerta-yellow">⚠️ <b>{len(pend)} salas nuevas sin camión</b> para hoy o '
-                    f'después: asignarlas en Drivin → {", ".join(pend["sala"].head(20))}</div>',
+        st.markdown(f'<div class="al-aviso">⚠️ {len(pend)} salas nuevas sin camión para hoy o después: '
+                    f'asignarlas en Drivin → {", ".join(pend["sala"].head(20))}</div>',
                     unsafe_allow_html=True)
 
     # ── KPIs y cascada
@@ -361,22 +389,29 @@ def render():
     solicitado_total = c["programado"] + c["nuevas"] + c["eliminadas"] + c["ajuste"] + c["comercial"]
     fr = c["distribuido"] / solicitado_total * 100 if solicitado_total else 0
     con_ajuste = pesos and abs(c["ajuste"]) >= 1   # se muestra solo si hay diferencia
-    k = st.columns(6 if con_ajuste else 5)
-    i = iter(k)
-    next(i).metric("Programado", fmt(c["programado"]))
+    unidad = "en venta" if pesos else "en envases"
+    com = c["nuevas"] + c["eliminadas"] + c["comercial"]
+    sig = lambda v: ("+" if v > 0 else "") + fmt(v)
+    pct = lambda v: f"{v / c['programado'] * 100:+.1f} % del programado".replace(".", ",") if c["programado"] else ""
+    ok_fr = fr >= META_FR
+    tarjetas = [_tarjeta("🗓️", "Programado", fmt(c["programado"]), f"Lo que se armó al programar · {unidad}", "")]
     if con_ajuste:
-        next(i).metric("Ajuste valorización", fmt(c["ajuste"]),
-                       help="Diferencia de precio entre lo programado y lo solicitado sin que ventas cambie "
-                            "envases: productos que MC1 tenía en $0 al programar o cambios de precio. "
-                            "Con la foto del pedido programado (bot v3) debería ser casi cero.")
-    next(i).metric("Cambio comercial (ventas)", fmt(c["nuevas"] + c["eliminadas"] + c["comercial"]),
-                   help="Salas nuevas + eliminadas + aumentos/bajas de pedido")
-    next(i).metric("Quiebre", fmt(c["quiebre"]), help="Lo solicitado que no salió por falta de producto. "
-                   "En venta = suma de la pestaña 📦 Productos con quiebre")
-    next(i).metric("Distribuido", fmt(c["distribuido"]))
-    next(i).metric("Fill rate", f"{fr:.1f}%", f"{fr - META_FR:+.1f} pp vs meta {META_FR:.0f}%")
-    st.plotly_chart(_grafico_cascada(c, f"Del plan a la distribución · {medida.lower()}", pesos),
-                    width="stretch")
+        tarjetas.append(_tarjeta("🏷️", "Ajuste valorización", sig(c["ajuste"]),
+                                 "Precios en $0 o cambios de precio en MC1", "", GRIS))
+    tarjetas += [
+        _tarjeta("✏️", "Cambio comercial", sig(com),
+                 f"nuevas {sig(c['nuevas'])} · eliminadas {sig(c['eliminadas'])} · pedido {sig(c['comercial'])}", "",
+                 VERDE if com > 0 else (AMBAR if com < 0 else BIMBO_BLUE)),
+        _tarjeta("📉", "Quiebre", sig(c["quiebre"]), pct(c["quiebre"]) or "No salió por falta de producto", "",
+                 ROJO if c["quiebre"] < 0 else BIMBO_BLUE),
+        _tarjeta("🚚", "Distribuido", fmt(c["distribuido"]), "Lo que realmente salió del CV", ""),
+        _tarjeta("🎯", "Fill rate", f"{fr:.1f} %".replace(".", ","),
+                 f'<b style="color:{VERDE if ok_fr else ROJO}">{fr - META_FR:+.1f} pp</b> vs meta {META_FR:.0f} %'
+                 .replace(".", ","), "", VERDE if ok_fr else ROJO),
+    ]
+    _grid(tarjetas)
+    _seccion(f"Del plan a la distribución", f"{medida.lower()} · verde suma · rojo resta · azul totales")
+    st.plotly_chart(_grafico_cascada(c, "", pesos), width="stretch")
 
     t1, t5, t2, t3, t4 = st.tabs(["🔄 Salas con movimiento", "📦 Productos con quiebre",
                                   "📋 Por fecha y CV", "🏆 Rankings", "📉 Fill rate"])
@@ -431,7 +466,7 @@ def render():
         r1, r2 = st.columns(2)
         com = mov[mov["d_comercial"] != 0]
         with r1:
-            st.markdown("**✏️ Salas con más cambios de ventas**")
+            _seccion("✏️ Salas con más cambios de ventas")
             if com.empty:
                 st.caption("Sin cambios comerciales en el rango.")
             else:
@@ -445,7 +480,7 @@ def render():
                 st.dataframe(_formatear(rk, deltas=["Δ envases"]), width="stretch", hide_index=True)
         qui = mov[mov["d_quiebre"] != 0]
         with r2:
-            st.markdown("**📉 Salas con más quiebre**")
+            _seccion("📉 Salas con más quiebre")
             if qui.empty:
                 st.caption("Sin quiebre en el rango.")
             else:
@@ -469,23 +504,24 @@ def render():
         g = g.sort_values("fr")
         fig = go.Figure(go.Bar(x=g["fr"], y=g["centro"], orientation="h",
                                marker_color=[ROJO if v < META_FR else VERDE for v in g["fr"]],
-                               text=[f"{v:.1f}%" for v in g["fr"]], textposition="outside"))
-        fig.add_vline(x=META_FR, line_dash="dash", line_color=AMBAR,
-                      annotation_text=f"Meta {META_FR:.0f}%", annotation_position="top")
-        fig.update_layout(title="Fill rate de envases por CV (solicitado vs distribuido)",
-                          template="plotly_white", height=140 + 45 * len(g),
-                          xaxis=dict(range=[max(0, g["fr"].min() - 10), 105]),
-                          margin=dict(l=10, r=30, t=50, b=30))
-        st.plotly_chart(fig, width="stretch")
+                               text=[f"{v:.1f} %".replace(".", ",") for v in g["fr"]], textposition="outside",
+                               cliponaxis=False))
+        fig.add_vline(x=META_FR, line_dash="dot", line_color=AMBAR, line_width=1.5,
+                      annotation_text=f"Meta {META_FR:.0f} %", annotation_position="top",
+                      annotation_font=dict(color=AMBAR, size=11))
+        _seccion("Fill rate por CV", "envases · solicitado vs distribuido · verde cumple la meta")
+        st.plotly_chart(_fig_base(fig, 80 + 45 * len(g), xaxis=dict(range=[max(0, g["fr"].min() - 10), 105],
+                                                                     ticksuffix=" %", gridcolor="#eef2f7"),
+                                  yaxis=dict(title=None)), width="stretch")
         if df["fecha"].nunique() > 1:
             d = df[df["estado"] != "ELIMINADA"].groupby("fecha", as_index=False).agg(
                 sol=("sol_env", "sum"), dist=("dist_env", "sum"))
             d["fr"] = d["dist"] / d["sol"] * 100
             fig = go.Figure(go.Scatter(x=d["fecha"], y=d["fr"], mode="lines+markers",
-                                       line=dict(color=BIMBO_BLUE, width=3)))
-            fig.add_hline(y=META_FR, line_dash="dash", line_color=ROJO)
-            fig.update_layout(title="Fill rate diario", template="plotly_white", height=300,
-                              yaxis_title="%", margin=dict(l=10, r=10, t=50, b=30))
-            st.plotly_chart(fig, width="stretch")
+                                       line=dict(color=BIMBO_BLUE, width=3), marker=dict(size=7)))
+            fig.add_hline(y=META_FR, line_dash="dot", line_color=AMBAR, line_width=1.5,
+                          annotation_text=f"Meta {META_FR:.0f} %", annotation_font=dict(color=AMBAR, size=11))
+            _seccion("Fill rate diario", "envases")
+            st.plotly_chart(_fig_base(fig, 280, yaxis=dict(ticksuffix=" %")), width="stretch")
         st.caption("El detalle de quiebre por producto (qué producto y cuánta venta) está en el Excel "
                    "que deja el botón 3: hoja 'Quiebre por producto'.")
