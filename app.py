@@ -652,114 +652,27 @@ elif page=="🏆 Ranking Salas":
 # PAGE: TENDENCIAS
 # ════════════════════════════════════════════════════════════
 elif page=="📈 Tendencias":
-    st.markdown(f'<h2 style="color:{BIMBO_BLUE}">📈 Tendencias</h2>',unsafe_allow_html=True)
-    estado_dato.panel(df,"Bultos y venta transportada")
-    dt=df.copy(); dt["fecha"]=pd.to_datetime(dt["planned_date"])
-    bd=dt.groupby("fecha")["units_1"].sum().reset_index(); bd.columns=["Fecha","Bultos"]
-    od=dt.groupby("fecha").apply(lambda x:round((x["otif"]=="Si").sum()/len(x)*100,1) if len(x) else 0).reset_index(); od.columns=["Fecha","OTIF %"]
-    td=dt.groupby("fecha").apply(lambda x:round(((x["status"]=="approved")|(x["status"]=="partial")).sum()/len(x)*100,1) if len(x) else 0).reset_index(); td.columns=["Fecha","OTD %"]
-    fig=go.Figure(data=[
-        go.Scatter(x=bd["Fecha"],y=bd["Bultos"],name="Bultos",mode="lines+markers",line=dict(color=BIMBO_CELESTE,width=3),marker=dict(size=8)),
-        go.Scatter(x=td["Fecha"],y=td["OTD %"],name="OTD %",mode="lines+markers",line=dict(color=BIMBO_BLUE,width=3),marker=dict(size=8),yaxis="y2"),
-        go.Scatter(x=od["Fecha"],y=od["OTIF %"],name="OTIF %",mode="lines+markers",line=dict(color=BIMBO_GREEN,width=3),marker=dict(size=8),yaxis="y2"),
-    ])
-    fig.update_layout(template="plotly_white",paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(255,255,255,1)",
-        font=dict(color="#1a1a2e",size=12),height=400,margin=dict(l=60,r=60,t=30,b=40),
-        xaxis=dict(dtick="D1",tickformat="%d/%m/%Y"),
-        legend=dict(orientation="h",yanchor="bottom",y=1.02,xanchor="right",x=1))
-    fig.update_layout(yaxis=dict(title=dict(text="Bultos",font=dict(color=BIMBO_CELESTE)),tickfont=dict(color=BIMBO_CELESTE),side="left"))
-    fig.update_layout(yaxis2=dict(title=dict(text="OTD / OTIF %",font=dict(color=BIMBO_BLUE)),tickfont=dict(color=BIMBO_BLUE),side="right",overlaying="y",range=[0,100]))
-    st.plotly_chart(fig,use_container_width=True)
-    st.markdown('<div class="section-title">🏭 Entregas por Centro</div>',unsafe_allow_html=True)
-    ec=df.groupby("schema_name").agg(ent=("order_code","count"),otd=("status",lambda x:round(((x=="approved")|(x=="partial")).sum()/len(x)*100,1)),otif=("otif",lambda x:round((x=="Si").sum()/len(x)*100,1)),bul=("units_1","sum"),ven=("units_2","sum"),dist=("dato_dist","mean")).reset_index().sort_values("ent",ascending=False)
-    ec["bul"]=ec["bul"].astype(int); ec["ven"]=ec["ven"].apply(lambda x:f"${int(x):,}")
-    ec["dist"]=ec["dist"].map(lambda f:estado_dato.etiqueta(f).replace("Programado","Validado"))
-    ec.columns=["Centro","Entregas","OTD %","OTIF %","Bultos","Venta transportada","Dato"]
-    st.dataframe(ec.style.map(estado_dato.color,subset=["Dato"]),use_container_width=True,hide_index=True)
+    # Páginas de análisis con el estilo nuevo (paginas_analisis.py)
+    import paginas_analisis
+    paginas_analisis.render_tendencias(df,estado_dato)
 
 # ════════════════════════════════════════════════════════════
 # PAGE: CxS POR CAMIÓN
 # ════════════════════════════════════════════════════════════
 elif page=="💰 CxS por Camión":
-    st.markdown(f'<h2 style="color:{BIMBO_BLUE}">💰 Costo por Servir (CxS)</h2>',unsafe_allow_html=True)
-    estado_dato.panel(df,"CxS")   # franja: qué CV ya tienen dato distribuido (botón 3)
+    import paginas_analisis
     fletes,caps=load_vehicle_info()
-    dc=df.copy(); dc["flete"]=dc["vehicle_code"].map(fletes).fillna(0).astype(int); dc["capacidad"]=dc["vehicle_code"].map(caps).fillna(0).astype(int)
-    va=dc.groupby(["vehicle_code","trip_number"]).agg(conductor=("driver_name","first"),operador=("employer_name","first"),centro=("schema_name","first"),salas=("address_code","nunique"),bultos=("units_1","sum"),venta=("units_2","sum"),flete=("flete","max"),capacidad=("capacidad","max"),dist=("dato_dist","mean")).reset_index()
-    va["tipo_viaje"]=va["trip_number"].apply(lambda x:"Primera vuelta" if x==1 else "Segunda vuelta")
-    va["max_cube"]=va.apply(lambda r:round(r["bultos"]/r["capacidad"]*100) if r["capacidad"]>0 else 0,axis=1)
-    va["cxs_pct"]=va.apply(lambda r:round(r["flete"]/r["venta"]*100,2) if r["venta"]>0 else 0,axis=1)
-    # Filters
-    if f_op3!="Todos": va=va[va["operador"]==f_op3]
-    if f_vuelta!="Todas": va=va[va["tipo_viaje"]==f_vuelta]
-    va=va.sort_values("cxs_pct",ascending=False)
-    tf=int(va["flete"].sum()); tv=int(va["venta"].sum())
-    cg=round(tf/tv*100,2) if tv else 0; amc=round(va["max_cube"].mean()) if not va.empty else 0
-    c1,c2,c3,c4,c5,c6=st.columns(6)
-    c1.metric("💰 CxS Global",f"{cg}%"); c2.metric("📦 Max Cube Prom.",f"{amc}%"); c3.metric("🚛 Camiones",va["vehicle_code"].nunique())
-    c4.metric("🔄 Viajes",len(va)); c5.metric("⚠️ 2das Vueltas",int((va["trip_number"]==2).sum())); c6.metric("📦 Flete Total",f"${tf:,}")
-    sf=(va["flete"]==0).sum()
-    if sf>0: st.markdown(f'<div class="alerta-yellow">⚠️ {sf} viaje(s) sin flete configurado</div>',unsafe_allow_html=True)
-    st.divider()
-    vs=va[["vehicle_code","conductor","operador","centro","tipo_viaje","salas","bultos","max_cube","venta","flete","cxs_pct","dist"]].copy()
-    vs["bultos"]=vs["bultos"].astype(int); vs["max_cube"]=vs["max_cube"].apply(lambda x:f"{x}%"); vs["venta"]=vs["venta"].apply(lambda x:f"${int(x):,}")
-    vs["flete"]=vs["flete"].apply(lambda x:f"${int(x):,}" if x>0 else "Sin flete"); vs["cxs_pct"]=vs["cxs_pct"].apply(lambda x:f"{x}%")
-    vs["dist"]=vs["dist"].map(lambda f:estado_dato.etiqueta(f).replace("Programado","Validado"))   # Distribuido / Mixto / Validado
-    vs.columns=["Vehículo","Conductor","Operador","Centro","Vuelta","Salas","Bultos","Max Cube","Venta","Flete","CxS %","Dato"]
-    st.dataframe(vs.style.map(color_vuelta,subset=["Vuelta"]).map(color_cxs,subset=["CxS %"]).map(color_maxcube,subset=["Max Cube"]).map(estado_dato.color,subset=["Dato"]),use_container_width=True,hide_index=True,height=600)
-    st.divider()
-    st.markdown('<div class="section-title">📊 Resumen del Día</div>',unsafe_allow_html=True)
-    r1,r2,r3=st.columns(3); r1.metric("Venta Total",f"${tv:,}"); r2.metric("Flete Total",f"${tf:,}"); r3.metric("CxS Total",f"{cg}%")
-    st.markdown('<div class="section-title">🏭 CxS por Operador</div>',unsafe_allow_html=True)
-    oa=va.groupby("operador").agg(cam=("vehicle_code","nunique"),viajes=("vehicle_code","count"),venta=("venta","sum"),flete=("flete","sum")).reset_index()
-    oa["cxs"]=oa.apply(lambda r:round(r["flete"]/r["venta"]*100,2) if r["venta"]>0 else 0,axis=1)
-    oa["venta"]=oa["venta"].apply(lambda x:f"${int(x):,}"); oa["flete"]=oa["flete"].apply(lambda x:f"${int(x):,}"); oa["cxs"]=oa["cxs"].apply(lambda x:f"{x}%")
-    oa.columns=["Operador","Camiones","Viajes","Venta","Flete","CxS %"]
-    st.dataframe(oa,use_container_width=True,hide_index=True)
+    paginas_analisis.render_cxs(df,fletes,caps,f_op3,f_vuelta,estado_dato,
+        lambda vs:vs.style.map(color_vuelta,subset=["Vuelta"]).map(color_cxs,subset=["CxS %"]).map(color_maxcube,subset=["Max Cube"]).map(estado_dato.color,subset=["Dato"]))
 
 # ════════════════════════════════════════════════════════════
 # PAGE: RENDIMIENTO OPERADOR
 # ════════════════════════════════════════════════════════════
 elif page=="📊 Rendimiento Operador":
-    st.markdown(f'<h2 style="color:{BIMBO_BLUE}">📊 Rendimiento por Operador Logístico</h2>',unsafe_allow_html=True)
-    estado_dato.panel(df,"CxS y bultos")
+    import paginas_analisis
     fletes,caps=load_vehicle_info()
-    dr=df.copy(); dr["flete"]=dr["vehicle_code"].map(fletes).fillna(0).astype(int); dr["capacidad"]=dr["vehicle_code"].map(caps).fillna(0).astype(int)
-    if f_op4!="Todos": dr=dr[dr["employer_name"]==f_op4]
-    ops=dr[dr["employer_name"]!="-"].groupby("employer_name")
-    rows=[]
-    for op,g in ops:
-        n_cam=g["vehicle_code"].nunique(); n_ent=len(g); n_bul=int(g["units_1"].sum()); n_ven=int(g["units_2"].sum())
-        n_rech=(g["status"]=="rejected").sum()
-        otd_o=round(((g["status"]=="approved")|(g["status"]=="partial")).sum()/n_ent*100,1) if n_ent else 0
-        otif_o=round((g["otif"]=="Si").sum()/n_ent*100,1) if n_ent else 0
-        flete_t=int(g.drop_duplicates(["vehicle_code","trip_number"])["flete"].sum())
-        cxs_o=round(flete_t/n_ven*100,2) if n_ven else 0
-        vg=g.groupby(["vehicle_code","trip_number"]).agg(bul=("units_1","sum"),cap=("capacidad","max")).reset_index()
-        vg["mc"]=vg.apply(lambda r:round(r["bul"]/r["cap"]*100) if r["cap"]>0 else 0,axis=1)
-        mc_avg=round(vg["mc"].mean()) if not vg.empty else 0
-        rows.append({"Operador":op,"Camiones":n_cam,"Entregas":n_ent,"OTD %":otd_o,"OTIF %":otif_o,"Rechazos":n_rech,"Bultos":n_bul,"Venta":n_ven,"Flete":flete_t,"CxS %":cxs_o,"Max Cube %":mc_avg})
-    if rows:
-        ro=pd.DataFrame(rows).sort_values("CxS %",ascending=False)
-        # KPIs
-        c1,c2,c3,c4=st.columns(4)
-        c1.metric("🚚 Operadores",len(ro)); c2.metric("🚛 Camiones Total",int(ro["Camiones"].sum()))
-        c3.metric("📦 Entregas Total",int(ro["Entregas"].sum())); c4.metric("❌ Rechazos Total",int(ro["Rechazos"].sum()))
-        st.divider()
-        # Format
-        ro_d=ro.copy(); ro_d["Venta"]=ro_d["Venta"].apply(lambda x:f"${x:,}"); ro_d["Flete"]=ro_d["Flete"].apply(lambda x:f"${x:,}")
-        ro_d["OTD %"]=ro_d["OTD %"].apply(lambda x:f"{x}%"); ro_d["OTIF %"]=ro_d["OTIF %"].apply(lambda x:f"{x}%")
-        ro_d["CxS %"]=ro_d["CxS %"].apply(lambda x:f"{x}%"); ro_d["Max Cube %"]=ro_d["Max Cube %"].apply(lambda x:f"{x}%")
-        st.dataframe(ro_d.style.map(color_cxs,subset=["CxS %"]).map(color_maxcube,subset=["Max Cube %"]),use_container_width=True,hide_index=True)
-        # Charts
-        st.markdown('<div class="section-title">📊 Comparativa OTD / OTIF</div>',unsafe_allow_html=True)
-        fig=go.Figure(data=[
-            go.Bar(name="OTD %",x=ro["Operador"],y=ro["OTD %"],marker_color=BIMBO_BLUE,text=ro["OTD %"],textposition="outside"),
-            go.Bar(name="OTIF %",x=ro["Operador"],y=ro["OTIF %"],marker_color=BIMBO_CELESTE,text=ro["OTIF %"],textposition="outside"),
-        ])
-        fig.update_layout(**PLOTLY_BASE,height=350,barmode="group",legend=dict(orientation="h",yanchor="bottom",y=1.02))
-        st.plotly_chart(fig,use_container_width=True)
-    else: st.info("Sin datos de operadores.")
+    paginas_analisis.render_operador(df,fletes,caps,f_op4,estado_dato,
+        lambda t:t.style.map(color_cxs,subset=["CxS %"]).map(color_maxcube,subset=["Max Cube %"]))
 
 # ── Footer ──────────────────────────────────────────────────
 st.divider()

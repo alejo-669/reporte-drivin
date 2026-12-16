@@ -35,6 +35,7 @@ Integración en app.py (igual que Carga 3D):
 from __future__ import annotations
 
 import gzip
+from html import escape
 import io
 import json
 import os
@@ -247,6 +248,71 @@ def excel(df: pd.DataFrame) -> bytes:
 
 
 # ── 2. Vista ───────────────────────────────────────────────────
+# (15-12-2026) Estilo nuevo, igual al resto del dashboard. Todo el CSS vive aquí
+# porque este archivo también corre solo en el PC (reporte de rechazo).
+ROJO, AMBAR, AZUL, VERDE = "#dc2626", "#d97706", "#2563eb", "#16a34a"
+CSS = """<style>
+.ar-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin:.2rem 0 .4rem}
+.ar-head h2{margin:0;color:#003087;font-weight:800}
+.ar-head p{margin:.25rem 0 0;color:#64748b;font-size:.9rem;max-width:760px}
+.ar-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;font-weight:700;font-size:.78rem;background:#fef3c7;color:#92400e;white-space:nowrap}
+.ar-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:.6rem 0 .4rem}
+.ar-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;box-shadow:0 1px 3px rgba(15,23,42,.06)}
+.ar-lbl{font-size:.78rem;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:.3px}
+.ar-val{font-size:1.85rem;font-weight:800;margin:4px 0 2px;line-height:1.1}
+.ar-sub{font-size:.8rem;color:#64748b}
+.ar-split{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:3px;background:#f1f5f9;margin-top:8px}
+.ar-sec{display:flex;align-items:center;gap:10px;margin:1.3rem 0 .5rem;flex-wrap:wrap}
+.ar-sec b{font-size:1.08rem;color:#0f172a}
+.ar-pill{font-weight:700;font-size:.78rem;padding:4px 10px;border-radius:999px}
+.ar-sec span.d{color:#64748b;font-size:.85rem}
+.ar-salas{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.ar-sala{background:#fff;border:1px solid #e2e8f0;border-left:5px solid;border-radius:12px;padding:10px 14px}
+.ar-sala .t{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.ar-sala .t b{color:#0f172a;font-size:.95rem}
+.ar-sala .t .m{font-weight:800;font-size:1.1rem;white-space:nowrap}
+.ar-sala .s{color:#64748b;font-size:.8rem;margin-top:2px}
+.ar-sala .c{margin-top:6px;font-size:.8rem;color:#334155}
+@media (max-width:900px){.ar-grid{grid-template-columns:repeat(2,1fr);gap:8px}.ar-val{font-size:1.4rem}.ar-card{padding:10px 12px}}
+</style>"""
+
+
+def _card(titulo, valor, sub, color="#003087", extra=""):
+    return (f'<div class="ar-card"><div class="ar-lbl">{titulo}</div>'
+            f'<div class="ar-val" style="color:{color}">{valor}</div><div class="ar-sub">{sub}</div>{extra}</div>')
+
+
+def _seccion(titulo, pill, color, detalle=""):
+    st.markdown(f'<div class="ar-sec"><b>{titulo}</b>'
+                f'<span class="ar-pill" style="background:{color}1a;color:{color}">{pill}</span>'
+                f'<span class="d">{detalle}</span></div>', unsafe_allow_html=True)
+
+
+def _salas_prioridad(x: pd.DataFrame, n: int = 6):
+    """'Dónde mirar primero': las salas con más $ en riesgo, en tarjetas."""
+    g = (x.groupby(["cv", "cadena", "sala"], as_index=False)
+          .agg(riesgo=("riesgo_pesos", "sum"), alertas=("producto", "count"),
+               alta=("prioridad", lambda s: int((s == ALTA).sum())),
+               camion=("camion", "first"),
+               cs=("dueno", lambda s: int((s == CS).sum())), log=("dueno", lambda s: int((s == LOG).sum())))
+          .sort_values("riesgo", ascending=False).head(n))
+    if g.empty:
+        return
+    tarjetas = []
+    for _, r in g.iterrows():
+        col = ROJO if r["alta"] else AMBAR
+        quien = " · ".join(t for t in (f"{r['cs']} customer service" if r["cs"] else "",
+                                       f"{r['log']} logística" if r["log"] else "") if t)
+        alta_txt = f' · <b style="color:{ROJO}">{r["alta"]} alta</b>' if r["alta"] else ""
+        tarjetas.append(
+            f'<div class="ar-sala" style="border-left-color:{col}">'
+            f'<div class="t"><b>{escape(str(r["sala"]))[:40]}</b><span class="m" style="color:{col}">{_pesos(r["riesgo"])}</span></div>'
+            f'<div class="s">{escape(str(r["cadena"]))} · {escape(str(r["cv"]))} · camión {escape(str(r["camion"]))}</div>'
+            f'<div class="c">{r["alertas"]} producto{"s" if r["alertas"] != 1 else ""}{alta_txt} · {quien}</div></div>')
+    _seccion("Dónde mirar primero", "más $ en riesgo", ROJO, f"las {len(g)} salas con más plata en juego")
+    st.markdown(f'<div class="ar-salas">{"".join(tarjetas)}</div>', unsafe_allow_html=True)
+
+
 def _df(data, **kw):
     """st.dataframe a todo el ancho: width="stretch" (Streamlit nuevo) o
     use_container_width (el Streamlit del PC puede ser más antiguo)."""
@@ -304,12 +370,13 @@ def render(carpeta: str | None = None):
     global _CARPETA
     _CARPETA = carpeta
     hoy = datetime.now(TZ_CHILE).date()
-    st.markdown(f"<h2 style='color:{BIMBO_BLUE};margin-bottom:0'>🚦 Alerta de rechazo · "
-                "antes de cargar</h2>", unsafe_allow_html=True)
-    st.caption("Qué sala y producto de la POM tiene alta probabilidad de rechazo, qué hacer y "
-               "quién lo acciona. Solo salas de piso. Piloto: Lo Espejo y Grandes Clientes, entregas de "
-               "mañana y pasado mañana (la de mañana se rearma con la POM más nueva). Se arma "
-               "cada mañana y se repite a las 13:20.")
+    st.markdown(CSS, unsafe_allow_html=True)
+    st.markdown('<div class="ar-head"><div><h2>Alerta de rechazo · antes de cargar</h2>'
+                '<p>Qué sala y producto de la POM tiene alta probabilidad de rechazo, qué hacer y quién '
+                'lo acciona. Solo salas de piso. Se arma cada mañana y se repite a las 13:20 '
+                '(la de mañana se rearma con la POM más nueva).</p></div>'
+                '<span class="ar-badge">🧪 Piloto · Lo Espejo y Grandes Clientes</span></div>',
+                unsafe_allow_html=True)
 
     if not _configurado():
         st.warning("Faltan los secrets HISTORICO_REPO y HISTORICO_TOKEN." if _en_github() else
@@ -367,38 +434,48 @@ def render(carpeta: str | None = None):
     x = x.sort_values(["cv", "cadena", "sala", "riesgo_pesos"], ascending=[True, True, True, False])
 
     # --- Tarjetas ---------------------------------------------------------------
-    k = st.columns(4)
-    k[0].metric("Alertas", _n(len(x)))
-    k[0].caption(f"{x['sala'].nunique()} salas · {x['cadena'].nunique()} cadenas")
-    k[1].metric("🔴 Alta", _n((x["prioridad"] == ALTA).sum()))
-    k[1].caption("Probabilidad de rechazo ≥ 50 %")
-    k[2].metric("$ en riesgo", _pesos(x["riesgo_pesos"].sum()))
-    k[2].caption(f"de {_pesos(x['valor_programado'].sum())} programados en estas líneas")
+    n_alta = int((x["prioridad"] == ALTA).sum())
+    n_cs, n_log = int((x["dueno"] == CS).sum()), int((x["dueno"] == LOG).sum())
+    tot = max(len(x), 1)
+    split = (f'<div class="ar-split"><div style="width:{n_alta / tot * 100:.1f}%;background:{ROJO}"></div>'
+             f'<div style="width:{(len(x) - n_alta) / tot * 100:.1f}%;background:{AMBAR}"></div></div>')
+    pct = x["riesgo_pesos"].sum() / x["valor_programado"].sum() * 100 if x["valor_programado"].sum() else 0
+    tarjetas = [
+        _card("Alertas", _n(len(x)), f"{x['sala'].nunique()} salas · {x['cadena'].nunique()} cadenas"),
+        _card("🔴 Prioridad alta", _n(n_alta), f"{_n(len(x) - n_alta)} media · prob. ≥ 50 %", ROJO if n_alta else "#003087", split),
+        _card("$ en riesgo", _pesos(x["riesgo_pesos"].sum()),
+              f"{pct:.0f} % de {_pesos(x['valor_programado'].sum())} programados", ROJO),
+    ]
     if medido:
-        rech = (x["estado"] == "Se rechazó").sum()
-        k[3].metric("Qué pasó", f"{rech} de {len(x)} se rechazaron")
-        k[3].caption(f"{_n(x['se_ajusto'].sum())} ajustadas · "
-                     f"{_pesos(x['rechazado_pesos'].sum())} rechazados")
+        rech = int((x["estado"] == "Se rechazó").sum())
+        tarjetas.append(_card("Qué pasó", f"{rech} de {len(x)}",
+                              f"se rechazaron · {_n(x['se_ajusto'].sum())} ajustadas · "
+                              f"{_pesos(x['rechazado_pesos'].sum())} rechazados", ROJO if rech else VERDE))
     else:
-        k[3].metric("Para logística", _n((x["dueno"] == LOG).sum()))
-        k[3].caption("Producto desfasado")
+        tarjetas.append(_card("Quién acciona", f"{n_cs} · {n_log}", "customer service · logística", AZUL,
+                              f'<div class="ar-split"><div style="width:{n_cs / tot * 100:.1f}%;background:{AZUL}"></div>'
+                              f'<div style="width:{n_log / tot * 100:.1f}%;background:{VERDE}"></div></div>'))
+    st.markdown(f'<div class="ar-grid">{"".join(tarjetas)}</div>', unsafe_allow_html=True)
     gen = str(x["alertado"].dropna().max() if "alertado" in x else "")
-    st.caption(f"Alerta armada {gen} con la POM de MC1. Ordenado por CV → cadena → sala. "
-               "Camión: sale del plan de Drivin cuando está cargado (solo salas de piso). "
-               "Cantidades en bandejas (bultos). Cargar = lo que la sala se quedó en su última "
-               "entrega. Últimas 3 entregas: fecha, ✅ recibió todo · ❌ rechazó X de Y · "
-               "⚠️ rechazo por otro motivo. Van todas las 🔴 Alta y las 20 🟠 Media de más $ "
-               "por CV.")
+    _salas_prioridad(x)
+    with st.expander("ℹ️ Cómo leer la alerta"):
+        st.caption(f"Alerta armada {gen} con la POM de MC1. Ordenado por CV → cadena → sala. "
+                   "Camión: sale del plan de Drivin cuando está cargado (solo salas de piso). "
+                   "Cantidades en bandejas (bultos). Cargar = lo que la sala se quedó en su última "
+                   "entrega. Últimas 3 entregas: fecha, ✅ recibió todo · ❌ rechazó X de Y · "
+                   "⚠️ rechazo por otro motivo. Van todas las 🔴 Alta y las 20 🟠 Media de más $ "
+                   "por CV.")
 
     # --- Bloques por dueño ------------------------------------------------------
     cs, lg = x[x["dueno"] == CS], x[x["dueno"] == LOG]
-    st.markdown(f"#### 🧑‍💼 Customer service · {len(cs)} alertas")
-    st.caption("Sobre stock, error en OC o sin entrega agendada. 🔴 Alta: acción directa (no cargar "
-               "o cargar solo lo que la sala acepta). 🟠 Media: confirmar con el supervisor; "
-               "'Cargar' es lo que la sala se quedó en su última entrega.")
+    _seccion("🧑‍💼 Customer service", f"{len(cs)} alertas · {_pesos(cs['riesgo_pesos'].sum())}", AZUL,
+             "Sobre stock, error en OC o sin entrega agendada")
+    st.caption("🔴 Alta: acción directa (no cargar o cargar solo lo que la sala acepta). 🟠 Media: confirmar "
+               "con el supervisor; 'Cargar' es lo que la sala se quedó en su última entrega.")
     if len(cs):
         _tabla(cs, medido, "al_cs")
-    st.markdown(f"#### 🚚 Logística · {len(lg)} alertas")
+    _seccion("🚚 Logística", f"{len(lg)} alertas · {_pesos(lg['riesgo_pesos'].sum())}", VERDE,
+             "Producto desfasado")
     st.caption("La sala viene rechazando este producto por desfasado: cargar el lote con más vida útil.")
     if len(lg):
         _tabla(lg, medido, "al_log")

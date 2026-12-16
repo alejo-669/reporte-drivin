@@ -322,3 +322,10 @@ def render(df, df_prev, fecha, fecha_prev, ahora, es_futuro, ubicaciones, caps,
     if len(al) > 12:
         with st.expander(f"Ver las otras {len(al) - 12} alertas"):
             st.markdown("".join(_fila_alerta(a) for a in al[12:]), unsafe_allow_html=True)
+
+
+def estilos(*bloques):
+    """Junta varios bloques <style> en uno solo y lo dibuja
+    (varios <style> seguidos en el mismo markdown no siempre se aplican)."""
+    css = "".join(b.replace("<style>", "").replace("</style>", "") for b in bloques)
+    st.markdown(f"<style>{css}</style>", unsafe_allow_html=True)
