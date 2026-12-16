@@ -40,11 +40,22 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
     for v, g in df.groupby("vehicle_code"):
         r0 = g.iloc[0]
         salas = g["address_code"].nunique()
-        gest = g[g["status"].isin(CERRADOS)]["address_code"].nunique()
         rech = int((g["status"] == "rejected").sum())
         parc = int((g["status"] == "partial").sum())
         ubi = ubicaciones.get(v, "")
         cod = _sala_de(ubi)
+
+        # Salas hechas = cerradas por el conductor (status) + visitadas por GPS aunque no las cierre.
+        # Visitada por GPS: tiene salida (tracked_leave) o tiempo de servicio > 0 y no es la sala donde está ahora.
+        cerradas = set(g[g["status"].isin(CERRADOS)]["address_code"].astype(str))
+        tst = g["tracked_service_time"] if "tracked_service_time" in g.columns else pd.Series(index=g.index, dtype=float)
+        salio = g["tracked_leave"].notna() if "tracked_leave" in g.columns else pd.Series(False, index=g.index)
+        en_esta = g["address_code"].astype(str).eq(cod) & ("En sala" in ubi)
+        visit_gps = g[(salio | (tst.fillna(0) > 0)) & ~en_esta]
+        visitadas = set(visit_gps["address_code"].astype(str))
+        hechas = cerradas | visitadas
+        sin_cierre = len(visitadas - cerradas)          # pasó por la sala pero no cerró la entrega
+        gest = len(hechas)
         nombre = ""
         if cod:
             gs = g[g["address_code"].astype(str) == cod]
@@ -52,8 +63,7 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
         minutos = llegada = None
         pre_apertura = False
 
-        # Salas que faltan: sin ningún pedido gestionado, en orden de ETA (sin la sala actual)
-        hechas = set(g[g["status"].isin(CERRADOS)]["address_code"].astype(str))
+        # Salas que faltan: ni cerradas ni visitadas por GPS, en orden de ETA (sin la sala actual)
         pend = g[~g["address_code"].astype(str).isin(hechas)].drop_duplicates("address_code").copy()
         pend["eta_txt"] = pend["eta"].fillna("99:99").astype(str).str[:5] if "eta" in pend.columns else "99:99"
         pend = pend.sort_values("eta_txt")
@@ -92,7 +102,7 @@ def resumen_camiones(df, ubicaciones, ahora, es_futuro, alerta_min_sala, alerta_
 
         filas.append({"vehicle_code": v, "conductor": str(r0["driver_name"]), "operador": str(r0["employer_name"]),
                       "centro": str(r0["schema_name"]), "estado": estado, "texto": texto, "minutos": minutos,
-                      "salas": salas, "gestionadas": gest, "rechazos": rech, "parciales": parc,
+                      "salas": salas, "gestionadas": gest, "sin_cierre": sin_cierre, "rechazos": rech, "parciales": parc,
                       "inicio": _hhmm(r0["route_started_at"]), "fin": _hhmm(r0["route_finished_at"]),
                       "gravedad": grav, "pendientes": pendientes, "llegada": llegada, "pre_apertura": pre_apertura})
     r = pd.DataFrame(filas)
@@ -112,6 +122,9 @@ def _tarjeta_camion(c):
         marcas.append(f'❌ {c["rechazos"]}')
     if c["parciales"]:
         marcas.append(f'⚠️ {c["parciales"]}')
+    if c.get("sin_cierre"):
+        marcas.append(f'<b style="color:{AMBAR}" title="Visitó la sala (GPS) pero no cerró la entrega en Drivin">'
+                      f'📵 {c["sin_cierre"]} sin cerrar</b>')
     meta = (f'Inicio {c["inicio"]}' if c["inicio"] != "-" else "Aún no inicia") + (f' · Fin {c["fin"]}' if c["fin"] != "-" else "")
     if marcas:
         meta += " · " + " ".join(marcas)
