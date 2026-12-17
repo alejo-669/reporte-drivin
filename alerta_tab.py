@@ -340,28 +340,105 @@ def _tabla(x: pd.DataFrame, con_resultado: bool, clave: str):
         })
 
 
+_DIAS_CORTOS = ["lun", "mar", "mié", "jue", "vie", "sáb", "dom"]
+
+
+def _repartir(res: pd.DataFrame) -> dict:
+    """(17-12-2026) Cómo terminó cada alerta de un día, en 4 grupos que suman el total:
+      ❌ se rechazó igual (sobre stock, desfasado, error en OC o sin agenda)
+      ↩️ se rechazó por otro motivo (horario, local cerrado…)
+      ✅ se gestionó: se mandó menos o no se mandó, y no volvió
+      ⚪ llegó completa y no se rechazó (falsa alarma)"""
+    est = res["estado"].astype(str)
+    aj = res["se_ajusto"].astype(str).str.lower().isin(["true", "1"])
+    rech = est.eq("Se rechazó")
+    otro = ~rech & est.eq("Rechazo por otro motivo")
+    gest = ~rech & ~otro & aj
+    return {"alertas": len(res), "rech": int(rech.sum()), "otro": int(otro.sum()),
+            "gest": int(gest.sum()), "ok": int((~rech & ~otro & ~gest).sum())}
+
+
 def _seguimiento():
+    """(17-12-2026, Jano: "me cuesta entender") ¿Está acertando la alerta?, en simple.
+    Una frase y 4 números que suman las alertas del día: de las que avisamos, cuántas
+    se rechazaron igual, cuántas se gestionaron y no volvieron y cuántas llegaron sin
+    rechazo. Más el % del rechazo evitable que ya estaba avisado. Debajo, lo mismo por
+    CV y por día. Sale del resultado de cada día (resultado_<f>) y del seguimiento."""
     seg = _leer("seguimiento.json.gz")
-    with st.expander("¿Está acertando? Seguimiento por CV y día"):
+    with st.expander("¿Está acertando la alerta?", expanded=True):
         if not seg:
             st.caption("Aún no hay días medidos: se miden cuando el día ya se entregó.")
             return
-        s = pd.DataFrame(seg).sort_values("fecha_entrega", ascending=False)
-        s["% se rechazó"] = (s["pct_se_rechazo"] * 100).round(0)
-        s["% se ajustó"] = (s["pct_se_ajusto"] * 100).round(0)
-        s["% del rechazo que avisó"] = (s["cobertura"] * 100).round(0)
-        s["$ rechazado de las alertas"] = s["rechazo_alertado"].map(_pesos)
-        _df(
-            s[["fecha_entrega", "cv", "alertas", "% se rechazó", "% se ajustó",
-               "$ rechazado de las alertas", "% del rechazo que avisó"]].rename(
-                columns={"fecha_entrega": "Entrega", "cv": "CV", "alertas": "Alertas"}),
-            hide_index=True,
-            column_config={c: st.column_config.NumberColumn(format="%d %%")
-                           for c in ["% se rechazó", "% se ajustó", "% del rechazo que avisó"]})
-        st.caption("Se rechazó = la alerta era cierta y nadie la ajustó · Se ajustó = se entregó "
-                   "menos de lo programado · % del rechazo que avisó = $ rechazado por sobre "
-                   "stock, desfasado, error en OC o sin agenda que estaba en las alertas. "
-                   "Prueba de 4 semanas: 38 % se rechazó y avisó el 30 %.")
+        s = pd.DataFrame(seg)
+        po = globals().get("_pesos_oficiales")          # $ con nota de crédito (solo PC)
+        if po:
+            po(s)
+        filas = []
+        for f in sorted(s["fecha_entrega"].unique()):
+            res = _leer(f"resultado/{f}.json.gz")
+            if not res:
+                continue
+            r = pd.DataFrame(res)
+            for cv, g in r.groupby("cv"):
+                x = s[(s["fecha_entrega"] == f) & (s["cv"] == cv)]
+                filas.append({"fecha": f, "cv": cv, **_repartir(g),
+                              "avisado": float(x["rechazo_alertado"].sum()),
+                              "evitable": float(x["rechazo_total_motivos"].sum())})
+        if not filas:
+            st.caption("Aún no hay días medidos: se miden cuando el día ya se entregó.")
+            return
+        t = pd.DataFrame(filas)
+        cols = ["alertas", "rech", "otro", "gest", "ok", "avisado", "evitable"]
+        dia = t.groupby("fecha")[cols].sum().reset_index().assign(cv="Total")
+        u = dia.iloc[-1]
+        f = pd.Timestamp(u["fecha"])
+        pct = u["avisado"] / u["evitable"] if u["evitable"] else float("nan")
+
+        # ── La frase ──
+        otro_txt = (f", **{int(u['otro'])}** se rechazaron por otro motivo (horario, local "
+                    f"cerrado…)" if u["otro"] else "")
+        st.markdown(
+            f"#### El {_DIAS_CORTOS[f.weekday()]} {f:%d-%m} avisamos {int(u['alertas'])} "
+            f"alertas\n"
+            f"**{int(u['rech'])}** se rechazaron igual, **{int(u['gest'])}** se gestionaron y no "
+            f"volvieron{otro_txt} y **{int(u['ok'])}** llegaron completas sin rechazo.")
+        c = st.columns(4)
+        c[0].metric("❌ Se rechazaron igual", f"{int(u['rech'])}",
+                    help="La avisamos y volvió por sobre stock, desfasado, error en OC o sin "
+                         "agenda: acertamos, pero no se alcanzó a evitar.")
+        c[1].metric("✅ Se gestionaron", f"{int(u['gest'])}",
+                    help="Se mandó menos de lo programado (o no se mandó) y no volvió: "
+                         "probable rechazo evitado.")
+        c[2].metric("⚪ Llegaron sin rechazo", f"{int(u['ok'])}",
+                    help="Nadie la tocó, se entregó completa y la sala la recibió: "
+                         "falsa alarma.")
+        c[3].metric("🎯 Del rechazo evitable, lo teníamos avisado",
+                    f"{pct:.0%}".replace("nan%", "—"),
+                    help="De todo lo que volvió ese día por sobre stock, desfasado, error en "
+                         "OC o sin agenda (salas de piso del piloto), cuánto estaba en la lista "
+                         "del día antes.")
+        st.caption("Lo que buscamos: que suban las ✅ (se actuó y no volvió) y bajen las ❌ "
+                   "(avisamos y nadie actuó) y las ⚪ (falsas alarmas).")
+
+        # ── Por CV y por día ──
+        v = pd.concat([t, dia], ignore_index=True)
+        v["_tot"] = (v["cv"] == "Total").astype(int)
+        v = v.sort_values(["fecha", "_tot", "cv"], ascending=[False, True, True])
+        v["Entrega"] = pd.to_datetime(v["fecha"]).map(
+            lambda d: f"{_DIAS_CORTOS[d.weekday()]} {d:%d-%m}")
+        v["avisado_pct"] = (v["avisado"] / v["evitable"].where(v["evitable"] > 0) * 100).round(0)
+        vista = v[["Entrega", "cv", "alertas", "rech", "gest", "ok", "otro", "avisado_pct"]].rename(
+            columns={"cv": "CV", "alertas": "Avisamos", "rech": "❌ Se rechazaron",
+                     "gest": "✅ Se gestionaron", "ok": "⚪ Sin rechazo",
+                     "otro": "Otro motivo", "avisado_pct": "🎯 % del rechazo avisado"})
+        if not v["otro"].any():
+            vista = vista.drop(columns="Otro motivo")
+        st.markdown("**Por CV y por día**")
+        _df(vista, hide_index=True,
+            column_config={"🎯 % del rechazo avisado":
+                           st.column_config.NumberColumn(format="%d %%")})
+    if "_evaluacion" in globals():
+        _evaluacion()
 
 
 def render(carpeta: str | None = None):
