@@ -154,7 +154,7 @@ def estado_flota(df: pd.DataFrame, ubicaciones: dict) -> dict:
 
 
 # ── Alertas ─────────────────────────────────────────────────
-def armar_alertas(df, caps, ahora, es_futuro, alerta_min_sala, alerta_hr_inicio):
+def armar_alertas(df, caps, ahora, es_futuro, alerta_min_sala, alerta_hr_inicio, ubicaciones):
     """Lista de alertas [(gravedad, icono, titulo, detalle, cuando)].
     gravedad: 0 = grave (rojo), 1 = atención (ámbar), 2 = informativa (azul)."""
     al = []
@@ -166,9 +166,12 @@ def armar_alertas(df, caps, ahora, es_futuro, alerta_min_sala, alerta_hr_inicio)
             al.append((0 if grave else 1, "🔴", "Ruta sin iniciar",
                        f"{r['vehicle_code']} · {r['schema_name']}",
                        f"pasadas las {alerta_hr_inicio}:00" if grave else ""))
-    # Espera larga en sala (en la primera sala cuenta desde las 08:00)
+    # Espera larga: solo camiones que siguen en esa sala, aunque ya cerraran la entrega
+    # (en la primera sala cuenta desde las 08:00)
+    sigue = pd.Series([ubicaciones.get(v) == f"📍 En sala {a}" for v, a in zip(df["vehicle_code"], df["address_code"])],
+                      index=df.index, dtype=bool)
     larga = df[(df["tst_imputable"].notna()) & (df["tst_imputable"] > alerta_min_sala)
-               & (~df["status"].isin(CERRADOS))].drop_duplicates(["vehicle_code", "address_code"])
+               & sigue].drop_duplicates(["vehicle_code", "address_code"])
     for _, r in larga.iterrows():
         al.append((0, "⏱️", f"Espera larga · {int(r['tst_imputable'])} min",
                    f"{r['vehicle_code']} · Sala {r['address_code']} {str(r['address_name'])[:28]}",
@@ -306,7 +309,7 @@ def render(df, df_prev, fecha, fecha_prev, ahora, es_futuro, ubicaciones, caps,
                 f'<div class="ini-leg">{leyenda}</div></div>', unsafe_allow_html=True)
 
     # Alertas
-    al = armar_alertas(df, caps, ahora, es_futuro, alerta_min_sala, alerta_hr_inicio)
+    al = armar_alertas(df, caps, ahora, es_futuro, alerta_min_sala, alerta_hr_inicio, ubicaciones)
     if es_futuro:
         cuerpo = (f'<div class="ini-al" style="border-left-color:{CELESTE}"><div class="ini-al-ico" style="background:#dbeafe">🗓️</div>'
                   f'<div class="ini-al-txt"><b>Plan programado</b><br><span>{c["Sin iniciar"]} camiones aún sin salir a ruta</span></div></div>')

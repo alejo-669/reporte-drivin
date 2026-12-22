@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from streamlit_autorefresh import st_autorefresh
 import estado_dato   # ¿CxS con dato programado o distribuido? (botón 3 del bot DRIVIN)
 import historico_drivin   # días anteriores a la ventana de la API (respaldo diario en GitHub)
+import en_sala   # ¿el camión sigue en la sala? (última señal GPS reciente)
 import espera_apertura   # primera sala: la espera cuenta desde la apertura (08:00)
 
 # ── Config ──────────────────────────────────────────────────
@@ -311,28 +312,14 @@ def load_data(start_date,end_date):
 # ── Ubicacion functions ─────────────────────────────────────
 def ubicacion_vehiculos(df):
     ub={}
-    # Get TST variations to know which sala has growing time
-    try:
-        vcs=df["vehicle_code"].unique().tolist()
-        pd_=df["planned_date"].iloc[0] if not df.empty else ""
-        variaciones=get_tst_variaciones(vcs,pd_)
-    except: variaciones={}
     for v,g in df.groupby("vehicle_code"):
         r0=g.iloc[0]
         if not r0["route_is_started"] and not r0["route_is_finished"]: ub[v]="🔴 Sin iniciar ruta"; continue
         if r0["route_is_finished"]: ub[v]="✅ Ruta finalizada"; continue
-        # Prioridad 1: sala con TST creciendo (variación detectada)
-        for _,row in g.iterrows():
-            if variaciones.get((v,row["address_code"]),False):
-                ub[v]=f"📍 En sala {row['address_code']}"; break
-        if v in ub: continue
-        # Prioridad 2: tracked_arrival sin tracked_leave
-        en=g[g["tracked_arrival"].notna()&g["tracked_leave"].isna()]
-        if not en.empty: ub[v]=f"📍 En sala {en.iloc[0]['address_code']}"; continue
-        # Prioridad 3: tst > 0, sin status, sin leave
-        cand=g[(g["tracked_service_time"].notna())&(g["tracked_service_time"]>0)&(~g["status"].isin(["approved","rejected","partial"]))&(g["tracked_leave"].isna())]
-        if not cand.empty: ub[v]=f"📍 En sala {cand.loc[cand['tracked_service_time'].idxmax(),'address_code']}"; continue
-        # Prioridad 4: próxima sala pendiente
+        # En sala: última señal GPS reciente (en_sala.py)
+        idx=en_sala.sala_actual(g,NOW_CHILE)
+        if idx is not None: ub[v]=f"📍 En sala {g.loc[idx,'address_code']}"; continue
+        # Si no, próxima sala pendiente
         # (sin salas ya cerradas por el conductor, aunque el GPS no lo haya visto ahí)
         pend=g[g["tracked_arrival"].isna()&~g["status"].isin(["approved","rejected","partial"])].copy()
         if not pend.empty:
@@ -343,25 +330,10 @@ def ubicacion_vehiculos(df):
 
 def ubicacion_por_sala(df):
     sala_actual={}
-    # Get TST variations
-    try:
-        vcs=df["vehicle_code"].unique().tolist()
-        pd_=df["planned_date"].iloc[0] if not df.empty else ""
-        variaciones=get_tst_variaciones(vcs,pd_)
-    except: variaciones={}
     for v,g in df.groupby("vehicle_code"):
         if not g.iloc[0]["route_is_started"] or g.iloc[0]["route_is_finished"]: continue
-        # Prioridad 1: sala con TST creciendo
-        for idx,row in g.iterrows():
-            if variaciones.get((v,row["address_code"]),False):
-                sala_actual[v]=idx; break
-        if v in sala_actual: continue
-        # Prioridad 2: tracked_arrival sin tracked_leave
-        en=g[g["tracked_arrival"].notna()&g["tracked_leave"].isna()]
-        if not en.empty: sala_actual[v]=en.index[0]; continue
-        # Prioridad 3: tst > 0, sin status, sin leave
-        c=g[(g["tracked_service_time"].notna())&(g["tracked_service_time"]>0)&(~g["status"].isin(["approved","rejected","partial"]))&(g["tracked_leave"].isna())]
-        if not c.empty: sala_actual[v]=c["tracked_service_time"].idxmax()
+        idx=en_sala.sala_actual(g,NOW_CHILE)
+        if idx is not None: sala_actual[v]=idx
     def f(row):
         if not row["route_is_started"] and not row["route_is_finished"]: return "🔴 Sin iniciar ruta"
         s=str(row.get("status","")).lower(); reason=str(row.get("reason",""))
