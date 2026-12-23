@@ -7,7 +7,7 @@ Rediseño (15/12/2026), mismo estilo que Inicio y Flota:
 - Top 15 como tarjetas numeradas, de mayor a menor espera, con borde de color:
   rojo > 90 min, ámbar > 60, azul el resto, y barra proporcional a la peor sala.
 - Tabla completa en "Ver tabla completa".
-La espera ya viene ajustada (primera sala desde las 08:00, espera_apertura.py).
+La espera ya viene ajustada (desde las 08:00, espera_apertura.py).
 """
 from html import escape
 
@@ -76,7 +76,7 @@ def render(df):
         _tarjeta("🌅", "Antes de las 08:00", f"{fmt_n(antes)} min", "Llegadas anticipadas (no suman)", "", AMBAR if antes else AZUL),
     ]
     st.markdown(f'<div class="ini-grid">{"".join(tarjetas)}</div>', unsafe_allow_html=True)
-    st.caption("En la primera sala del camión la espera cuenta desde las 08:00 (apertura de recepción).")
+    st.caption("La espera cuenta desde las 08:00 (apertura de recepción).")
 
     peor = max(int(dd["espera_total_sala"].max()), 1)
 

@@ -6,7 +6,7 @@ Rediseño (15/12/2026), mismo estilo que Inicio (inicio_tab.py):
 - Una tarjeta por camión, ordenadas por prioridad (lo problemático primero), con
   borde de color: rojo = actuar ya, ámbar = atención, azul = normal, verde = terminó.
 - Cada tarjeta muestra dónde está el camión, cuánto lleva en sala (espera imputable,
-  regla de las 08:00 en la primera sala), avance de salas, inicio/fin y rechazos.
+  regla de las 08:00), avance de salas, inicio/fin y rechazos.
 - Buscador por patente, conductor u operador. La tabla de siempre queda al final.
 """
 from html import escape

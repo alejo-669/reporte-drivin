@@ -1,11 +1,11 @@
 """
-Espera en la primera sala descontando la apertura de recepción
-==============================================================
-Regla (definida por Jano, 15/12/2026):
-- Solo aplica a la PRIMERA sala de cada camión en el día (la de llegada GPS más temprana).
+Espera en sala contada desde la apertura de recepción
+=====================================================
+Regla (definida por Jano, 23/12/2026; antes solo valía para la primera sala del camión):
 - Las salas abren a las 08:00. Si el camión llega antes, esos minutos NO son espera
-  imputable a la cadena: la espera empieza a contar a las 08:00.
-- El resto de las salas se mide igual que siempre (llegada → salida).
+  imputable a la cadena: la espera empieza a contar a las 08:00, en TODAS las salas.
+- Si llega después de las 08:00 se mide igual que siempre (llegada → salida).
+Misma regla que alerta_teams.py.
 
 Los minutos previos a la apertura no se borran: quedan en la columna
 `espera_pre_apertura` para ver llegadas anticipadas (accionable internamente:
@@ -43,45 +43,25 @@ def llegada_chile(df: pd.DataFrame) -> pd.Series:
     return df["tracked_arrival"].apply(_a_hora_chile)
 
 
-def marcar_primera_sala(df: pd.DataFrame, llegada: pd.Series) -> pd.Series:
-    """True en las filas de la primera sala del camión en el día
-    (llegada GPS más temprana por vehicle_code + planned_date)."""
-    if df.empty or llegada.isna().all():
-        return pd.Series(False, index=df.index)
-    claves = [df["vehicle_code"], df["planned_date"]]
-    primera = llegada.groupby(claves).transform("min")
-    return llegada.notna() & (llegada == primera)
-
-
-def minutos_antes_apertura(llegada: pd.Series, es_primera: pd.Series) -> pd.Series:
-    """Minutos entre la llegada y las 08:00 (0 si llegó después o no es primera sala).
+def minutos_antes_apertura(llegada: pd.Series) -> pd.Series:
+    """Minutos entre la llegada y las 08:00 (0 si llegó después o no hay llegada).
     Sin tope: cada métrica lo descuenta con piso 0 (ver `descontar`)."""
-    out = pd.Series(0.0, index=llegada.index)
-    m = es_primera & llegada.notna()
-    if not m.any():
-        return out
-    ll = llegada[m]
-    apertura = ll.dt.normalize() + pd.Timedelta(hours=HORA_APERTURA_SALA.hour,
-                                                  minutes=HORA_APERTURA_SALA.minute)
-    out[m] = ((apertura - ll).dt.total_seconds() / 60).clip(lower=0)
-    return out
+    return llegada.apply(antes_apertura).astype(float)
+
+
+def antes_apertura(ts) -> float:
+    """Minutos entre una llegada (en hora de Chile) y las 08:00 de ese día."""
+    if pd.isna(ts):
+        return 0.0
+    apertura = ts.replace(hour=HORA_APERTURA_SALA.hour, minute=HORA_APERTURA_SALA.minute,
+                          second=0, microsecond=0, nanosecond=0)
+    return max((apertura - ts).total_seconds() / 60, 0.0)
 
 
 def descontar(espera: pd.Series, antes_apertura: pd.Series) -> pd.Series:
     """Espera imputable = espera − minutos antes de apertura (nunca negativa).
     Mantiene vacío lo que venía vacío."""
     return (espera - antes_apertura).clip(lower=0).where(espera.notna())
-
-
-def descuentos_por_visita(df: pd.DataFrame, antes_apertura: pd.Series) -> dict:
-    """{(address_code, planned_date, tracked_arrival): minutos} de las primeras salas.
-    Sirve para ajustar las pasadas guardadas en el histórico SQLite."""
-    m = antes_apertura > 0
-    if not m.any():
-        return {}
-    d = df.loc[m, ["address_code", "planned_date", "tracked_arrival"]].assign(minutos=antes_apertura[m])
-    d = d.drop_duplicates(["address_code", "planned_date", "tracked_arrival"])
-    return {(r.address_code, r.planned_date, r.tracked_arrival): r.minutos for r in d.itertuples()}
 
 
 # Uso público (otras páginas: "hace X min", hora de inicio de ruta)

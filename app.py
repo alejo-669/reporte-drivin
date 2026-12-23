@@ -15,7 +15,7 @@ from streamlit_autorefresh import st_autorefresh
 import estado_dato   # ¿CxS con dato programado o distribuido? (botón 3 del bot DRIVIN)
 import historico_drivin   # días anteriores a la ventana de la API (respaldo diario en GitHub)
 import en_sala   # ¿el camión sigue en la sala? (última señal GPS reciente)
-import espera_apertura   # primera sala: la espera cuenta desde la apertura (08:00)
+import espera_apertura   # la espera cuenta desde la apertura de las salas (08:00)
 
 # ── Config ──────────────────────────────────────────────────
 TZ_CHILE = ZoneInfo("America/Santiago")
@@ -148,15 +148,14 @@ def get_tst_variaciones(vehicle_codes,planned_date):
     except: pass
     conn.close(); return result
 
-def get_espera_historica(dates,descuentos=None):
+def get_espera_historica(dates):
     """Total, máximo y pasadas por sala y fecha.
-    descuentos: {(sala, fecha, llegada): min} antes de la apertura en la primera sala
-    (espera_apertura.py); se restan pasada por pasada, con piso 0."""
-    conn=sqlite3.connect(DB_PATH); result={}; descuentos=descuentos or {}
+    A cada pasada se le restan los minutos antes de las 08:00, con piso 0 (espera_apertura.py)."""
+    conn=sqlite3.connect(DB_PATH); result={}
     try:
         ph=",".join(["?"]*len(dates))
         for ac,pd_,ta,tst,tl in conn.execute(f"SELECT address_code,planned_date,tracked_arrival,tracked_service_time,tracked_leave FROM espera_visitas WHERE planned_date IN({ph})",dates).fetchall():
-            t=max((tst or 0)-descuentos.get((ac,pd_,ta),0),0)
+            t=max((tst or 0)-espera_apertura.antes_apertura(espera_apertura.a_hora_chile(ta)),0)
             r=result.setdefault((ac,pd_),{"total":0,"max":0,"visitas":0,"pasadas":[]})
             r["total"]+=t; r["max"]=max(r["max"],t); r["visitas"]+=1
             r["pasadas"].append((ta,tl,t))   # cada parada en la sala: llegada, salida, min imputables
@@ -275,20 +274,17 @@ def load_data(start_date,end_date):
         df.drop(columns=["_a","_l"],inplace=True)
     else: df["espera_calculada"]=None
     df["espera_real"]=df[["tracked_service_time","espera_calculada"]].max(axis=1)
-    # Primera sala del camión: la espera cuenta desde las 08:00 (apertura de recepción).
-    # El resto de las salas sigue igual. Ver espera_apertura.py
+    # La espera cuenta desde las 08:00 (apertura de recepción) en todas las salas. Ver espera_apertura.py
     _ll=espera_apertura.llegada_chile(df)
-    df["es_primera_sala"]=espera_apertura.marcar_primera_sala(df,_ll)
-    _antes=espera_apertura.minutos_antes_apertura(_ll,df["es_primera_sala"])
+    _antes=espera_apertura.minutos_antes_apertura(_ll)
     df["espera_pre_apertura"]=pd.concat([_antes,df["espera_real"].fillna(0)],axis=1).min(axis=1).round(0)
     df["espera_bruta"]=df["espera_real"]   # lo medido por GPS, sin descuento
     df["espera_real"]=espera_apertura.descontar(df["espera_real"],_antes)
     df["tst_imputable"]=espera_apertura.descontar(df["tracked_service_time"],_antes)   # para la alerta en vivo
-    _desc=espera_apertura.descuentos_por_visita(df,_antes)
     try:
         dates=df["planned_date"].dropna().unique().tolist()
         if dates:
-            h=get_espera_historica(dates,_desc)
+            h=get_espera_historica(dates)
             df["_ht"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("total"),axis=1)
             df["_hm"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("max"),axis=1)
             df["visitas_gps"]=df.apply(lambda r:(h.get((r["address_code"],r["planned_date"])) or {}).get("visitas"),axis=1)
@@ -609,7 +605,7 @@ elif page=="📦 Status Entregas":
     ds["dato_dist"]=ds["dato_dist"].map(lambda x:"Distribuido" if x else "Validado")
     ds.columns=["Código","Sala","CV","Vehículo","Conductor","Operador","Supervisor","Ubicación","Viaje","Bultos","Venta Transportada","Dato","Status","Motivo","OTIF","Near POD","Espera Última","Espera Total","Antes 08:00","Pasadas"]
     for c in ["Espera Última","Espera Total"]: ds[c]=ds[c].apply(lambda x:int(x) if pd.notna(x) and str(x) not in("-","") else "-")
-    ds["Antes 08:00"]=ds["Antes 08:00"].apply(lambda x:int(x) if pd.notna(x) and x>0 else "-")   # solo primera sala
+    ds["Antes 08:00"]=ds["Antes 08:00"].apply(lambda x:int(x) if pd.notna(x) and x>0 else "-")
     ds["Pasadas"]=ds["Pasadas"].apply(lambda x:int(x) if pd.notna(x) and str(x) not in("-","") else 1)
     ds["Venta Transportada"]=ds["Venta Transportada"].apply(lambda x:f"${x:,}" if x>0 else "-")
     ds=ds.fillna("-")

@@ -167,7 +167,7 @@ def armar_alertas(df, caps, ahora, es_futuro, alerta_min_sala, alerta_hr_inicio,
                        f"{r['vehicle_code']} · {r['schema_name']}",
                        f"pasadas las {alerta_hr_inicio}:00" if grave else ""))
     # Espera larga: solo camiones que siguen en esa sala, aunque ya cerraran la entrega
-    # (en la primera sala cuenta desde las 08:00)
+    # (cuenta desde las 08:00)
     sigue = pd.Series([ubicaciones.get(v) == f"📍 En sala {a}" for v, a in zip(df["vehicle_code"], df["address_code"])],
                       index=df.index, dtype=bool)
     larga = df[(df["tst_imputable"].notna()) & (df["tst_imputable"] > alerta_min_sala)
